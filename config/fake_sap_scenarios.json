@@ -732,6 +732,76 @@
     ],
     "os_export_list_btn": [
       {
+        "kind": "READ_PROPERTY",
+        "member": "ColumnCount",
+        "path": "wnd[0]/usr/cntlGRID*/shellcont/shell"
+      },
+      {
+        "kind": "ASSIGN_FROM_METHOD",
+        "member": "getColumnPosition",
+        "path": "wnd[0]/usr/cntlGRID*/shellcont/shell"
+      },
+      {
+        "kind": "ASSIGN_FROM_METHOD",
+        "member": "getColumnPosition",
+        "path": "wnd[0]/usr/cntlGRID*/shellcont/shell"
+      },
+      {
+        "kind": "ASSIGN_FROM_METHOD",
+        "member": "getColumnPosition",
+        "path": "wnd[0]/usr/cntlGRID*/shellcont/shell"
+      },
+      {
+        "kind": "ASSIGN_FROM_METHOD",
+        "member": "getColumnPosition",
+        "path": "wnd[0]/usr/cntlGRID*/shellcont/shell"
+      },
+      {
+        "kind": "ASSIGN_FROM_METHOD",
+        "member": "getColumnPosition",
+        "path": "wnd[0]/usr/cntlGRID*/shellcont/shell"
+      },
+      {
+        "kind": "ASSIGN_FROM_METHOD",
+        "member": "getColumnPosition",
+        "path": "wnd[0]/usr/cntlGRID*/shellcont/shell"
+      },
+      {
+        "kind": "ASSIGN_FROM_METHOD",
+        "member": "getColumnPosition",
+        "path": "wnd[0]/usr/cntlGRID*/shellcont/shell"
+      },
+      {
+        "kind": "ASSIGN_FROM_METHOD",
+        "member": "getDisplayedColumnTitle",
+        "path": "wnd[0]/usr/cntlGRID*/shellcont/shell"
+      },
+      {
+        "kind": "ASSIGN_FROM_METHOD",
+        "member": "getDisplayedColumnTitle",
+        "path": "wnd[0]/usr/cntlGRID*/shellcont/shell"
+      },
+      {
+        "kind": "ASSIGN_FROM_METHOD",
+        "member": "getDisplayedColumnTitle",
+        "path": "wnd[0]/usr/cntlGRID*/shellcont/shell"
+      },
+      {
+        "kind": "ASSIGN_FROM_METHOD",
+        "member": "getDisplayedColumnTitle",
+        "path": "wnd[0]/usr/cntlGRID*/shellcont/shell"
+      },
+      {
+        "kind": "ASSIGN_FROM_METHOD",
+        "member": "getDisplayedColumnTitle",
+        "path": "wnd[0]/usr/cntlGRID*/shellcont/shell"
+      },
+      {
+        "kind": "ASSIGN_FROM_METHOD",
+        "member": "getDisplayedColumnTitle",
+        "path": "wnd[0]/usr/cntlGRID*/shellcont/shell"
+      },
+      {
         "args": null,
         "kind": "CALL_METHOD",
         "member": "select",
@@ -741,7 +811,7 @@
         "args": null,
         "kind": "CALL_METHOD",
         "member": "select",
-        "path": "wnd[1]/usr/subSUBSCREEN_STEPLOOP:SAPLSPO5:0150/sub:SAPLSPO5:0150/radSPOPLI-SELFLAG[1,0]"
+        "path": "wnd[1]/usr/subSUBSCREEN_STEPLOOP:SAPLSPO5:*/sub:SAPLSPO5:*/radSPOPLI-SELFLAG[1,0]"
       },
       {
         "args": null,
@@ -753,13 +823,13 @@
         "kind": "SET_PROPERTY",
         "member": "text",
         "path": "wnd[1]/usr/ctxtDY_PATH",
-        "value": "*"
+        "value": "\"*\""
       },
       {
         "kind": "SET_PROPERTY",
         "member": "text",
         "path": "wnd[1]/usr/ctxtDY_FILENAME",
-        "value": "*"
+        "value": "\"*\""
       },
       {
         "args": null,

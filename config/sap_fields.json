@@ -98,10 +98,11 @@
   "status_tokens": {
     "notes": "SAP translates status abbreviations per language. Add local codes as they appear in real exports; unlisted codes become Unknown rather than No Release.",
     "released": [
-      "REL", "FRG", "FREI", "VRIJ", "VRIJGEGEVEN", "LANC", "LIB", "LIBERADO"
+      "REL", "FRG", "FREI", "VRIJ", "VRIJGEGEVEN", "LANC", "VAL", "LIB", "LIBERADO"
     ],
     "not_released": [
-      "CRTD", "CTRD", "CREA", "CREADO", "ANGEL", "ANGELEGT", "NOPR", "ABGE"
+      "CRTD", "CTRD", "CREA", "CREADO", "OPEN", "OUV", "OUVERT",
+      "ANGEL", "ANGELEGT", "NOPR", "ABGE"
     ]
   }
 }

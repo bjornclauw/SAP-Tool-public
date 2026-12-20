@@ -1,5 +1,11 @@
 # SAP Work Order Tool
 
+## 2026.12.20.6 — 2026-12-20
+
+- Order Search now loads the IW38 results in the background, recognises SAP columns across languages and layouts, and shows a clear in-window notice when the order-number column is missing instead of guessing.
+- Order Search keeps its results and recognised columns when reopened during the same session.
+- Print Orders now recognises open/not-released SAP statuses in Dutch and French exports (for example `OPEN` and `OUV`) instead of treating them as unknown.
+
 ## 2026.12.20.5 — 2026-12-20
 
 - Print Orders loading the IW38 list now runs in the background, stays aligned while filtering, and shows a clear in-window notice when required or optional columns are missing.

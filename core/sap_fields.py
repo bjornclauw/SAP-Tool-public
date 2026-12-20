@@ -221,14 +221,16 @@ class FieldRegistry:
     def classify_status(self, raw: object) -> str:
         """Map a system/user-status cell to released, not_released or unknown.
 
-        SAP status abbreviations are translated per language. Only exact
-        tokens from the configured vocabulary count; an unrecognised value is
-        ``unknown`` instead of silently treating the order as not released.
+        SAP status abbreviations are translated per language, so the
+        configured vocabulary is a union of those language-specific short
+        texts. Edge punctuation is ignored (for example ``LIB.``); an
+        unrecognised value is ``unknown`` instead of silently treating the
+        order as not released.
         """
         tokens = {
-            token
+            token.strip(".,:;()[]{}\"'")
             for token in re.split(r"[\s,;/]+", str(raw or "").upper())
-            if token
+            if token.strip(".,:;()[]{}\"'")
         }
         if tokens & self.released_tokens:
             return _RELEASED

@@ -18,9 +18,12 @@ from tkcalendar import DateEntry
 
 from core import config as cfg
 from core import sap_fields
+from core.sap_grid_columns import ColumnResolution, GridProbe
+from tools import iw38_import
 from tools.grid_column_manager import GridColumnManager as GridManager
 from ui import ui_styles
 from ui.custom_widgets import BaseToolWindow, CustomButton, CustomEntry
+from ui.export_notice import ExportNotice, ExportNoticeBar, column_notice
 from ui.ui_styles import styled_frame, styled_label
 
 
@@ -101,6 +104,10 @@ class OrderSearcherWindow(BaseToolWindow):
         self.minsize(900, 480)
 
         self._fields = sap_fields.get_registry()
+        self._grid_probe = GridProbe()
+        self._column_resolution: ColumnResolution | None = None
+        self._searching = False
+        self._load_warning = ""
         self._init_export_path()
         self._build_filters()
         self._build_status_bar()
@@ -293,6 +300,12 @@ class OrderSearcherWindow(BaseToolWindow):
         grid_frame = styled_frame(self)
         grid_frame.pack(fill="both", expand=True, padx=ui_styles.SPACING["comfortable"],
                         pady=ui_styles.SPACING["comfortable"])
+        self._grid_frame = grid_frame
+        self._column_notice = ExportNoticeBar(
+            self, side="top", fill="x",
+            padx=ui_styles.SPACING["comfortable"],
+            pady=(0, ui_styles.SPACING["tight"]),
+            before=grid_frame)
 
         self.tree = self.CustomTreeview(
             grid_frame,
@@ -340,11 +353,20 @@ class OrderSearcherWindow(BaseToolWindow):
             getattr(self, attr).set(default)
         self.tree.delete(*self.tree.get_children())
         self.grid_manager.clear()
+        self._grid_probe = GridProbe()
+        self._column_resolution = None
+        self._load_warning = ""
+        self._column_notice.hide()
         self.engine.variables.pop(self.GRID_STATE_VAR, None)
         self.report_status("Search filters cleared", "info")
 
     def _run_search(self):
-        """Run IW38 search via SAP script."""
+        """Run IW38 search via SAP script in the background."""
+        if self._searching:
+            return
+        if getattr(self.engine, "async_running", False):
+            return self.report_status(
+                "SAP is busy with another action - please wait", "warning")
         self._delete_export()
         self.engine.set_variable("export_done", "0")
         # Fresh single-hit decision each search: stale values would fake one.
@@ -353,11 +375,53 @@ class OrderSearcherWindow(BaseToolWindow):
         self.engine.set_variable("os_single_text", "")
         self.engine.set_variable("os_single_status", "")
         self._wildcard_text_filter()
+        self._searching = True
         self.config(cursor="watch")
         self.report_status("Searching...", "info")
         self.update()
-        self.run_script("os_search_btn", title="IW38 Order Search",
-                        on_success=self._on_search_executed)
+        self.run_script(
+            "os_search_btn", title="IW38 Order Search",
+            on_success=self._on_search_executed,
+            on_error=self._on_search_error,
+            background=True,
+        )
+
+    def _on_search_error(self, _script_name, message, _line_no, _raw):
+        self._searching = False
+        self.config(cursor="")
+        err_txt = (f" SAP error: {message}{self._failing_script_line()}"
+                   if message else "")
+        self.report_status(
+            f"No orders found.{err_txt}", "error" if message else "info")
+
+    @staticmethod
+    def _as_int(value) -> int:
+        try:
+            return int(float(str(value or "").strip() or 0))
+        except (TypeError, ValueError):
+            return 0
+
+    def _read_grid_probe(self) -> GridProbe:
+        positions = {
+            tech: self._as_int(
+                self.engine.get_variable(f"os_col_{tech}"))
+            for tech in iw38_import.PROBE_COLUMNS
+        }
+        titles = {
+            tech: str(self.engine.get_variable(f"os_title_{tech}") or "")
+            for tech in iw38_import.TECHNICAL_IDS
+        }
+        return GridProbe(
+            column_count=self._as_int(
+                self.engine.get_variable("os_grid_columns")),
+            positions=positions,
+            titles=titles,
+        )
+
+    def _resolve_columns(self, headers: list[str]) -> ColumnResolution:
+        probe = self._grid_probe
+        return iw38_import.resolve_list_columns(
+            headers, probe.column_count, probe.positions, probe.titles)
 
     def _on_search_executed(self):
         """Find out which screen the search landed on: a single hit opens
@@ -412,6 +476,7 @@ class OrderSearcherWindow(BaseToolWindow):
 
     def _report_single_unreadable(self):
         """Single hit opened IW32, but its fields stayed unreadable."""
+        self._searching = False
         self.config(cursor="")
         last_err = getattr(self.engine, "_last_error", None) or ""
         err_txt = f" SAP error: {last_err}{self._failing_script_line()}" if last_err else ""
@@ -446,6 +511,7 @@ class OrderSearcherWindow(BaseToolWindow):
         unknown columns stay blank. Clears any stale export rows first."""
         order_nr = (self.engine.get_variable("os_single_order") or "").strip()
         if not order_nr:
+            self._searching = False
             self.config(cursor="")
             self.report_status("No orders found", "info")
             return
@@ -466,13 +532,36 @@ class OrderSearcherWindow(BaseToolWindow):
         self.tree.delete(*self.tree.get_children())
         if hasattr(self, "grid_manager"):
             self.grid_manager.clear()
+        self._grid_probe = GridProbe()
+        self._column_resolution = None
+        self._load_warning = ""
+        self._column_notice.hide()
         self.tree.insert("", "end", values=values)
+        self._searching = False
         self.config(cursor="")
         self.report_status("Found 1 order", "success")
 
     def _export_results(self):
-        self.run_script("os_export_list_btn", title="Export Results",
-                        on_success=self._on_search_complete)
+        if getattr(self.engine, "async_running", False):
+            self._searching = False
+            self.config(cursor="")
+            self.report_status(
+                "SAP is busy with another action - please wait", "warning")
+            return
+        self.run_script(
+            "os_export_list_btn", title="Export Results",
+            on_success=self._on_search_complete,
+            on_error=self._on_export_error,
+            background=True,
+        )
+
+    def _on_export_error(self, _script_name, message, _line_no, _raw):
+        self._searching = False
+        self.config(cursor="")
+        err_txt = (f" SAP error: {message}{self._failing_script_line()}"
+                   if message else "")
+        self.report_status(
+            f"No orders found.{err_txt}", "error" if message else "info")
 
     def _wildcard_text_filter(self):
         """SAP select-options match a text field exactly unless the pattern
@@ -487,11 +576,40 @@ class OrderSearcherWindow(BaseToolWindow):
             self.text_var.set("")
 
     def _on_search_complete(self):
+        self._searching = False
         self.config(cursor="")
-        if self.engine.get_variable("export_done") == "1" and os.path.exists(self._export_filepath):
+        if (self.engine.get_variable("export_done") == "1"
+                and os.path.exists(self._export_filepath)):
+            self._grid_probe = self._read_grid_probe()
             self.grid_manager.populate_from_export(self._export_filepath)
+            headers = list(self.grid_manager.available_columns or [])
+            if not headers:
+                error = next(
+                    (str(warning) for warning in reversed(
+                        self.grid_manager.last_warnings) if warning),
+                    "The SAP export has no readable columns",
+                )
+                self._column_resolution = None
+                self._load_warning = error
+                self._column_notice.show(ExportNotice("error", error))
+                self.report_status(error, "error")
+                return
+            resolution = self._resolve_columns(headers)
+            self._column_resolution = resolution
+            notice = column_notice(resolution, headers, "IW38")
+            self._column_notice.show(notice)
+            self._load_warning = notice.text if notice is not None else ""
             count = len(self.tree.get_children())
-            self.report_status(f"Found {count} orders", "success" if count else "info")
+            if not resolution.ok:
+                self.report_status(
+                    notice.text if notice is not None
+                    else "Could not map the IW38 export columns", "error")
+            elif notice is not None:
+                self.report_status(notice.text, "warning")
+            else:
+                self.report_status(
+                    f"Found {count} orders",
+                    "success" if count else "info")
         else:
             last_err = getattr(self.engine, "_last_error", None) or ""
             err_txt = f" SAP error: {last_err}{self._failing_script_line()}" if last_err else ""
@@ -512,43 +630,95 @@ class OrderSearcherWindow(BaseToolWindow):
         return ""
 
     def _field_column_index(self, field: str) -> int | None:
-        """The treeview position of a stable field, independent of language."""
+        """The treeview position of a stable field.
+
+        Normal results resolve through the live-grid column mapping. Only a
+        single-hit row (no IW38 export grid to probe) falls back to matching
+        the configured tree headers.
+        """
+        if self._column_resolution is not None:
+            export_idx = self._column_resolution.index(field)
+            headers = list(self.grid_manager.available_columns or [])
+            if export_idx is None or not 0 <= export_idx < len(headers):
+                return None
+            header = headers[export_idx]
+            columns = list(self.tree["columns"])
+            return columns.index(header) if header in columns else None
         for index, column in enumerate(self.tree["columns"]):
             if self._fields.field_for_header(column) == field:
                 return index
         return None
+
+    def _value_for_item(self, item: str, field: str) -> str:
+        resolution = self._column_resolution
+        if resolution is not None:
+            row_for_item = getattr(self.grid_manager, "row_for_item", None)
+            row = row_for_item(item) if callable(row_for_item) else None
+            if row is not None:
+                index = resolution.index(field)
+                if index is not None and index < len(row):
+                    return str(row[index]).strip()
+                return ""
+        index = self._field_column_index(field)
+        if index is None:
+            return ""
+        values = self.tree.item(item, "values")
+        if index >= len(values):
+            return ""
+        return str(values[index]).strip()
 
     def _on_row_double_click(self, event):
         """Set the order number on the engine and close."""
         item = self.tree.identify_row(event.y)
         if not item:
             return
-        values = self.tree.item(item, "values")
-        if not values:
+        if (self._column_resolution is not None
+                and self._column_resolution.index("order") is None):
+            notice = self._column_notice.notice
+            self.report_status(
+                notice.text if notice is not None
+                else "Order column missing from the IW38 export",
+                "error")
             return
 
-        order_idx = self._field_column_index("order")
-        if order_idx is not None and order_idx < len(values):
-            order_number = values[order_idx].strip()
-        else:
-            # Fallback: pick the first non-empty value
-            order_number = next((v.strip() for v in values if v.strip()), "")
-
+        order_number = self._value_for_item(item, "order")
         if not order_number:
             return
 
         self.engine.set_variable("order", order_number)
         # Pass the system status through too -- PRH shows it and flags TAFS
         # (technisch afgesloten, needs reopen). Empty when the column is hidden.
-        status_idx = self._field_column_index("system_status")
-        if status_idx is None:
-            status_idx = self._field_column_index("user_status")
-        self.engine.set_variable(
-            "order_system_status",
-            values[status_idx].strip() if status_idx is not None and status_idx < len(values) else "",
-        )
+        status = (self._value_for_item(item, "system_status")
+                  or self._value_for_item(item, "user_status"))
+        self.engine.set_variable("order_system_status", status)
         self.report_status(f"Order {order_number} selected", "success")
         self.after(200, self.destroy)
+
+    def _column_descriptors(self, headers: list[str]) -> list[dict]:
+        """Snapshot columns by stable field id and SAP technical id.
+
+        Raw headers stay alongside so the grid still renders every column;
+        the stable ids keep field lookup independent of the SAP language.
+        """
+        specs = {spec.attr: spec for spec in iw38_import.IW38_LIST_FIELDS}
+        resolution = self._column_resolution
+        index_to_attr: dict[int, str] = {}
+        if resolution is not None:
+            for attr, index in resolution.indices.items():
+                index_to_attr[index] = attr
+        descriptors: list[dict] = []
+        for index, header in enumerate(headers):
+            text = str(header)
+            attr = index_to_attr.get(index)
+            if attr is None and resolution is None:
+                attr = self._fields.field_for_header(text)
+            spec = specs.get(attr)
+            descriptors.append({
+                "header": text,
+                "field": spec.attr if spec else None,
+                "technical": spec.technical if spec else None,
+            })
+        return descriptors
 
     def _snapshot_grid_state(self):
         """Freeze the results grid into the engine (session-only JSON), so
@@ -573,8 +743,44 @@ class OrderSearcherWindow(BaseToolWindow):
         if not columns or not rows:
             self.engine.variables.pop(self.GRID_STATE_VAR, None)
             return
+        resolution = self._column_resolution
+        payload = {
+            "version": 2,
+            "columns": self._column_descriptors(columns),
+            "rows": rows,
+            "error": resolution.error if resolution is not None else "",
+            "matched_by_titles": (bool(resolution.matched_by_titles)
+                                  if resolution is not None else False),
+        }
         self.engine.set_variable(
-            self.GRID_STATE_VAR, json.dumps({"columns": columns, "rows": rows})
+            self.GRID_STATE_VAR, json.dumps(payload)
+        )
+
+    @staticmethod
+    def _resolution_from_snapshot(
+        fields: list[str | None],
+        error: str = "",
+        matched_by_titles: bool = False,
+    ) -> ColumnResolution:
+        specs = {spec.attr: spec for spec in iw38_import.IW38_LIST_FIELDS}
+        indices: dict[str, int] = {}
+        for index, field in enumerate(fields):
+            if field in specs and field not in indices:
+                indices[field] = index
+        missing_required = tuple(
+            spec for spec in iw38_import.IW38_LIST_FIELDS
+            if spec.required and spec.attr not in indices
+        )
+        missing_optional = tuple(
+            spec for spec in iw38_import.IW38_LIST_FIELDS
+            if not spec.required and spec.attr not in indices
+        )
+        return ColumnResolution(
+            indices=indices,
+            missing_required=missing_required,
+            missing_optional=missing_optional,
+            error=error,
+            matched_by_titles=matched_by_titles,
         )
 
     def _restore_grid_state(self):
@@ -586,16 +792,38 @@ class OrderSearcherWindow(BaseToolWindow):
             return
         try:
             state = json.loads(raw)
-            columns = state.get("columns") or []
+            raw_columns = state.get("columns") or []
             rows = state.get("rows") or []
-            if not columns or not rows or not all(isinstance(r, list) for r in rows):
+            headers: list[str] = []
+            fields: list[str | None] = []
+            for item in raw_columns:
+                if isinstance(item, dict):
+                    header = str(item.get("header") or "")
+                    field = item.get("field")
+                    headers.append(header)
+                    fields.append(str(field) if field else None)
+                elif isinstance(item, str):
+                    headers.append(item)
+                    fields.append(self._fields.field_for_header(item))
+                else:
+                    raise ValueError("bad snapshot column")
+            error = str(state.get("error") or "")
+            matched = bool(state.get("matched_by_titles"))
+            if not headers or not rows or not all(
+                    isinstance(r, list) for r in rows):
                 raise ValueError("empty grid state")
         except (ValueError, TypeError, AttributeError):
             self.engine.variables.pop(self.GRID_STATE_VAR, None)
             return
-        self.grid_manager.available_columns = list(columns)
+        resolution = self._resolution_from_snapshot(fields, error, matched)
+        self.grid_manager.available_columns = list(headers)
         self.grid_manager._stored_rows = [list(r) for r in rows]
-        self.grid_manager._apply_columns(list(columns))
+        self._column_resolution = resolution
+        self._grid_probe = GridProbe()
+        self.grid_manager._apply_columns(list(headers))
+        notice = column_notice(resolution, headers, "IW38")
+        self._column_notice.show(notice)
+        self._load_warning = notice.text if notice is not None else ""
         self.report_status(f"Found {len(rows)} orders", "success")
 
     def destroy(self):
