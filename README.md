@@ -1,5 +1,9 @@
 # SAP Work Order Tool
 
+## 2026.12.20.8 — 2026-12-20
+
+- Settings → Update now shows the installed version's release notes even when you are already on the latest version.
+
 ## 2026.12.20.7 — 2026-12-20
 
 - Print Orders now highlights not-released orders across the whole row in amber, making them easier to spot without using the error red.

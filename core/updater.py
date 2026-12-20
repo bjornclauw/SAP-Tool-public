@@ -153,7 +153,13 @@ def check_for_update(root: Path | str = APP_ROOT, git: GitRunner = run_git) -> U
         except UpdateError:
             remote = None
         newer = int(count.strip() or "0") > 0
-        notes = _notes_since(local, release_notes(root, upstream, git)) if newer else ()
+        available_notes = release_notes(root, upstream, git)
+        if newer:
+            notes = _notes_since(local, available_notes)
+        else:
+            local_key = _version_key(local)
+            notes = tuple(note for note in available_notes
+                          if _version_key(note.version) == local_key)[:1]
         return UpdateCheck(
             local=local,
             remote=remote,
