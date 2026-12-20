@@ -43,6 +43,7 @@ _METHOD_NAMES = {
     "extractdata",
     "getcellvalue",
     "getcolumnposition",
+    "getdisplayedcolumntitle",
     "maximize",
     "modifycell",
     "press",
@@ -129,6 +130,7 @@ class FakeSession:
         self._scenario = scenario
         self._datasets: dict = scenario.get("datasets", {})
         self._dataset_columns: dict = scenario.get("dataset_columns", {})
+        self._column_titles: dict = scenario.get("column_titles", {})
         self._transactions: dict = scenario.get("transactions", {})
         self._defaults: dict = scenario.get("defaults", {})
         self.current_transaction: str | None = self._defaults.get(
@@ -254,6 +256,12 @@ class FakeSession:
                 return columns.index(str(args[0])) + 1
             except ValueError as exc:
                 raise FakeComError(f"Column not found: {args[0]}") from exc
+        if m == "getdisplayedcolumntitle" and args:
+            name = self._dataset_name("grid")
+            titles = self._column_titles.get(name, {})
+            if str(args[0]) not in self.grid_columns():
+                raise FakeComError(f"Column not found: {args[0]}")
+            return titles.get(str(args[0]), str(args[0]))
         # sendVKey / press / select / setFocus / modifyCell / pressToolbarButton
         # and friends are accepted no-ops.
         return None

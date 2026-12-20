@@ -367,9 +367,13 @@ class PlannerWindow(BaseToolWindow):
             tech: self._as_int(self.engine.get_variable(f"pl_col_{tech}"))
             for tech in planner_import.PROBE_COLUMNS
         }
+        titles = {
+            tech: str(self.engine.get_variable(f"pl_title_{tech}") or "")
+            for tech in planner_import.TECHNICAL_IDS
+        }
         try:
             result = planner_import.load_export(
-                self._import_file, grid_columns, positions)
+                self._import_file, grid_columns, positions, titles)
         except planner_import.PlannerImportError as exc:
             self.report_status(
                 i18n.t("planner.status.load_failed",

@@ -1,5 +1,9 @@
 # SAP Work Order Tool
 
+## 2026.12.20.2 — 2026-12-20
+
+- Planner loading the IW38 list now works when SAP omits an extra status/monitor column from the export, and tolerates SAP changing the grid or export-dialog control IDs.
+
 ## 2026.12.20.1 — 2026-12-20
 
 - Planner: a new work-order board is available for Power Users, with team swimlanes, per-day ordering, an hour-by-hour Day timeline for planned start/finish dates and times, overlap warnings, technician rosters with colours/highlighting, and priorities 1–8.

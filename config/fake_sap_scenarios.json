@@ -1,4 +1,26 @@
 {
+  "column_titles": {
+    "iw38_orders": {
+      "AENAM": "Bewerker",
+      "AUART": "Srt",
+      "AUFNR": "Order",
+      "ERDAT": "Inv.datum",
+      "ERNAM": "Auteur",
+      "GEWRK": "Ver.WerkPl",
+      "GLTRP": "Basiseinde",
+      "GLUZP": "Basiseinde",
+      "GSTRP": "Basisstart",
+      "GSUZP": "Begin tijd",
+      "ILART": "OPS",
+      "KTEXT": "Omschrijving",
+      "PM_SELECTED": "Sel.",
+      "PRIOK": "P",
+      "REVNR": "Revisie",
+      "STTXT": "Systeemstatus",
+      "TPLNR": "Functieplaats",
+      "USTXT": "Gebr.stat."
+    }
+  },
   "dataset_columns": {
     "iw32_attach_export": [
       "Type",
@@ -870,67 +892,122 @@
       {
         "kind": "READ_PROPERTY",
         "member": "ColumnCount",
-        "path": "wnd[0]/usr/cntlGRID1/shellcont/shell"
+        "path": "wnd[0]/usr/cntlGRID*/shellcont/shell"
       },
       {
         "kind": "ASSIGN_FROM_METHOD",
         "member": "getColumnPosition",
-        "path": "wnd[0]/usr/cntlGRID1/shellcont/shell"
+        "path": "wnd[0]/usr/cntlGRID*/shellcont/shell"
       },
       {
         "kind": "ASSIGN_FROM_METHOD",
         "member": "getColumnPosition",
-        "path": "wnd[0]/usr/cntlGRID1/shellcont/shell"
+        "path": "wnd[0]/usr/cntlGRID*/shellcont/shell"
       },
       {
         "kind": "ASSIGN_FROM_METHOD",
         "member": "getColumnPosition",
-        "path": "wnd[0]/usr/cntlGRID1/shellcont/shell"
+        "path": "wnd[0]/usr/cntlGRID*/shellcont/shell"
       },
       {
         "kind": "ASSIGN_FROM_METHOD",
         "member": "getColumnPosition",
-        "path": "wnd[0]/usr/cntlGRID1/shellcont/shell"
+        "path": "wnd[0]/usr/cntlGRID*/shellcont/shell"
       },
       {
         "kind": "ASSIGN_FROM_METHOD",
         "member": "getColumnPosition",
-        "path": "wnd[0]/usr/cntlGRID1/shellcont/shell"
+        "path": "wnd[0]/usr/cntlGRID*/shellcont/shell"
       },
       {
         "kind": "ASSIGN_FROM_METHOD",
         "member": "getColumnPosition",
-        "path": "wnd[0]/usr/cntlGRID1/shellcont/shell"
+        "path": "wnd[0]/usr/cntlGRID*/shellcont/shell"
       },
       {
         "kind": "ASSIGN_FROM_METHOD",
         "member": "getColumnPosition",
-        "path": "wnd[0]/usr/cntlGRID1/shellcont/shell"
+        "path": "wnd[0]/usr/cntlGRID*/shellcont/shell"
       },
       {
         "kind": "ASSIGN_FROM_METHOD",
         "member": "getColumnPosition",
-        "path": "wnd[0]/usr/cntlGRID1/shellcont/shell"
+        "path": "wnd[0]/usr/cntlGRID*/shellcont/shell"
       },
       {
         "kind": "ASSIGN_FROM_METHOD",
         "member": "getColumnPosition",
-        "path": "wnd[0]/usr/cntlGRID1/shellcont/shell"
+        "path": "wnd[0]/usr/cntlGRID*/shellcont/shell"
       },
       {
         "kind": "ASSIGN_FROM_METHOD",
         "member": "getColumnPosition",
-        "path": "wnd[0]/usr/cntlGRID1/shellcont/shell"
+        "path": "wnd[0]/usr/cntlGRID*/shellcont/shell"
       },
       {
         "kind": "ASSIGN_FROM_METHOD",
         "member": "getColumnPosition",
-        "path": "wnd[0]/usr/cntlGRID1/shellcont/shell"
+        "path": "wnd[0]/usr/cntlGRID*/shellcont/shell"
       },
       {
         "kind": "ASSIGN_FROM_METHOD",
         "member": "getColumnPosition",
-        "path": "wnd[0]/usr/cntlGRID1/shellcont/shell"
+        "path": "wnd[0]/usr/cntlGRID*/shellcont/shell"
+      },
+      {
+        "kind": "ASSIGN_FROM_METHOD",
+        "member": "getDisplayedColumnTitle",
+        "path": "wnd[0]/usr/cntlGRID*/shellcont/shell"
+      },
+      {
+        "kind": "ASSIGN_FROM_METHOD",
+        "member": "getDisplayedColumnTitle",
+        "path": "wnd[0]/usr/cntlGRID*/shellcont/shell"
+      },
+      {
+        "kind": "ASSIGN_FROM_METHOD",
+        "member": "getDisplayedColumnTitle",
+        "path": "wnd[0]/usr/cntlGRID*/shellcont/shell"
+      },
+      {
+        "kind": "ASSIGN_FROM_METHOD",
+        "member": "getDisplayedColumnTitle",
+        "path": "wnd[0]/usr/cntlGRID*/shellcont/shell"
+      },
+      {
+        "kind": "ASSIGN_FROM_METHOD",
+        "member": "getDisplayedColumnTitle",
+        "path": "wnd[0]/usr/cntlGRID*/shellcont/shell"
+      },
+      {
+        "kind": "ASSIGN_FROM_METHOD",
+        "member": "getDisplayedColumnTitle",
+        "path": "wnd[0]/usr/cntlGRID*/shellcont/shell"
+      },
+      {
+        "kind": "ASSIGN_FROM_METHOD",
+        "member": "getDisplayedColumnTitle",
+        "path": "wnd[0]/usr/cntlGRID*/shellcont/shell"
+      },
+      {
+        "kind": "ASSIGN_FROM_METHOD",
+        "member": "getDisplayedColumnTitle",
+        "path": "wnd[0]/usr/cntlGRID*/shellcont/shell"
+      },
+      {
+        "kind": "ASSIGN_FROM_METHOD",
+        "member": "getDisplayedColumnTitle",
+        "path": "wnd[0]/usr/cntlGRID*/shellcont/shell"
+      },
+      {
+        "kind": "ASSIGN_FROM_METHOD",
+        "member": "getDisplayedColumnTitle",
+        "path": "wnd[0]/usr/cntlGRID*/shellcont/shell"
+      },
+      {
+        "kind": "ASSIGN_FROM_METHOD",
+        "member": "getDisplayedColumnTitle",
+        "path": "wnd[0]/usr/cntlGRID*/shellcont/shell"
       },
       {
         "args": null,
@@ -942,7 +1019,7 @@
         "args": null,
         "kind": "CALL_METHOD",
         "member": "select",
-        "path": "wnd[1]/usr/subSUBSCREEN_STEPLOOP:SAPLSPO5:0150/sub:SAPLSPO5:0150/radSPOPLI-SELFLAG[1,0]"
+        "path": "wnd[1]/usr/subSUBSCREEN_STEPLOOP:SAPLSPO5:*/sub:SAPLSPO5:*/radSPOPLI-SELFLAG[1,0]"
       },
       {
         "args": null,
@@ -2282,7 +2359,9 @@
     "wnd[0]/usr/subSUB0:SAPLMEGUI:0019/subSUB3:SAPLMEVIEWS:1100/subSUB2:SAPLMEVIEWS:1200/subSUB1:SAPLMEGUI:1301/subSUB2:SAPLMEGUI:3303/tabsREQ_ITEM_DETAIL/tabpTABREQDT4",
     "wnd[0]/usr/subSUB0:SAPLMEGUI:0019/subSUB3:SAPLMEVIEWS:1100/subSUB2:SAPLMEVIEWS:1200/subSUB1:SAPLMEGUI:1301/subSUB2:SAPLMEGUI:3303/tabsREQ_ITEM_DETAIL/tabpTABREQDT7/ssubTABSTRIPCONTROL1SUB:SAPLMEVIEWS:1101/subSUB2:SAPLMEACCTVI:0100/subSUB1:SAPLMEACCTVI:1100/ctxtMEACCT1100-SAKTO",
     "wnd[0]/usr/subSUB0:SAPLMEGUI:0019/subSUB3:SAPLMEVIEWS:1100/subSUB2:SAPLMEVIEWS:1200/subSUB1:SAPLMEGUI:1301/subSUB2:SAPLMEGUI:3303/tabsREQ_ITEM_DETAIL/tabpTABREQDT7/ssubTABSTRIPCONTROL1SUB:SAPLMEVIEWS:1101/subSUB2:SAPLMEACCTVI:0100/subSUB1:SAPLMEACCTVI:1100/subKONTBLOCK:SAPLKACB:2100/ctxtCOBL-AUFNR",
-    "wnd[1]/usr/subSUB0:SAPLMEGUI:0003/ctxtMEPO_SELECT-BANFN"
+    "wnd[1]/usr/subSUB0:SAPLMEGUI:0003/ctxtMEPO_SELECT-BANFN",
+    "wnd[0]/usr/cntlGRID1/shellcont/shell",
+    "wnd[1]/usr/subSUBSCREEN_STEPLOOP:SAPLSPO5:0150/sub:SAPLSPO5:0150/radSPOPLI-SELFLAG[1,0]"
   ],
   "transactions": {
     "IW21": {
