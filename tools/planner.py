@@ -331,6 +331,7 @@ class PlannerWindow(BaseToolWindow):
             "pl_load_iw38", title="Load IW38 Orders",
             on_success=self._on_sap_load_done,
             on_error=self._on_sap_load_error,
+            background=True,
         )
 
     def _on_sap_load_error(self, _script_name, message, _line_no, _raw):

@@ -1,5 +1,9 @@
 # SAP Work Order Tool
 
+## 2026.12.20.4 — 2026-12-20
+
+- Planner loading the IW38 list now runs in the background, so the Planner window stays responsive while SAP is working.
+
 ## 2026.12.20.3 — 2026-12-20
 
 - Planner loading the IW38 list now reliably resolves the SAP result grid on systems where SAP reports the grid control name without its type prefix.

@@ -68,6 +68,8 @@ class SapScriptEngine:
         self._pending_cmd: Command | None = None
         self._continue_mode = False
         self._run_immediate_mode = False
+        self._async_active = False
+        self._async_done: Callable[[], None] | None = None
 
         # Connection lifetime: attach for the duration of a run, release when
         # the outermost run ends (see begin_run / end_run) -- like the Excel's
@@ -219,6 +221,50 @@ class SapScriptEngine:
         finally:
             self.end_run()
 
+    @property
+    def async_running(self) -> bool:
+        """True while ``run_immediate_async`` is still executing."""
+        return self._async_active
+
+    def run_immediate_async(self, script_text: str,
+                            on_done: Callable[[], None] | None = None) -> None:
+        """Start a script without blocking Tk; ``poll()`` drives it to finish.
+
+        The toolbar's regular 30 ms poll calls ``poll()`` while the UI keeps
+        repainting and handling events. ``on_done`` runs on the main thread
+        once the script finishes or stops with an error.
+        """
+        if self._async_active:
+            raise RuntimeError("A background SAP script is already running")
+        self._last_error = None
+        self._last_error_line = None
+        self._last_error_raw = None
+        self.load(script_text)
+        self._run_immediate_mode = True
+        self._async_active = True
+        self._async_done = on_done
+        self.begin_run()
+        try:
+            self._begin_step()
+        except Exception:
+            self._async_active = False
+            self._async_done = None
+            self.end_run()
+            raise
+        self._maybe_finish_async()
+
+    def _maybe_finish_async(self) -> None:
+        if not self._async_active:
+            return
+        if self.is_busy or self._run_immediate_mode:
+            return
+        self._async_active = False
+        done = self._async_done
+        self._async_done = None
+        self.end_run()
+        if done is not None:
+            done()
+
     def step(self) -> Command | None:
         self._continue_mode = False
         self._run_immediate_mode = False
@@ -368,6 +414,7 @@ class SapScriptEngine:
             if result.id != self._pending_job_id:
                 continue
             self._finish_step(result)
+        self._maybe_finish_async()
 
     def _finish_step(self, result):
         cmd = self._pending_cmd

@@ -495,17 +495,19 @@ class ScriptRunnerMixin:
 
     # ---- running scripts ----------------------------------------------------
     def run_script(self, button_id: str, title: str | None = None, on_success=None,
-                   on_error=None):
+                   on_error=None, background: bool = False):
         """The one call that launches a button's script:
           1. read the script text from config
           2. force-sync every bound var (see bind_var)
           3. debug mode on  -> open the debugger, loaded, focused
              debug mode off -> run immediately, then report status
+          4. background=True -> poll without blocking the Tk event loop
 
         Pass on_success for custom post-run behaviour (e.g. populating a grid)
         and on_error(script_name, message, line_no, raw) when the script stops on
         a failing SAP line; with on_error the failure is handed over instead of
-        on_success.
+        on_success. The background form needs the toolbar's normal engine.poll
+        loop (or any caller polling the engine) to advance the script.
         """
         btn_cfg = cfg.get_button_cfg(self.config_data, button_id)
         script = btn_cfg.get("script", "")
@@ -531,11 +533,37 @@ class ScriptRunnerMixin:
             toolbar.open_debugger(script, script_name, on_save=save_script, on_success=on_success)
             return
 
+        if getattr(self.engine, "async_running", False):
+            self.report_status("SAP is busy with another action - please wait",
+                               "warning")
+            return
+
         # Register callback for run_script() commands in scripts
         def run_script_callback(button_id: str) -> None:
             self.run_script(button_id)
 
         self.engine.run_script_callbacks.append(run_script_callback)
+
+        if background:
+            def finish_background() -> None:
+                if run_script_callback in self.engine.run_script_callbacks:
+                    self.engine.run_script_callbacks.remove(run_script_callback)
+                try:
+                    if not self.winfo_exists():
+                        return
+                except Exception:
+                    return
+                self._finish_script_run(script_name, on_success, on_error)
+
+            try:
+                self.engine.run_immediate_async(
+                    script, on_done=finish_background)
+            except Exception as exc:
+                if run_script_callback in self.engine.run_script_callbacks:
+                    self.engine.run_script_callbacks.remove(run_script_callback)
+                self.report_status(
+                    f"Could not start '{script_name}': {exc}", "error")
+            return
 
         try:
             self.engine.run_immediate(script)
@@ -544,6 +572,9 @@ class ScriptRunnerMixin:
             if run_script_callback in self.engine.run_script_callbacks:
                 self.engine.run_script_callbacks.remove(run_script_callback)
 
+        self._finish_script_run(script_name, on_success, on_error)
+
+    def _finish_script_run(self, script_name: str, on_success, on_error):
         detail: tuple | None = None
         getter = getattr(self.engine, "last_error_detail", None)
         if callable(getter):
