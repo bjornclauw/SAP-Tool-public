@@ -168,16 +168,21 @@ def check_for_update(root: Path | str = APP_ROOT, git: GitRunner = run_git) -> U
 
 def release_notes(root: Path | str, ref: str,
                   git: GitRunner = run_git) -> list[ReleaseNote]:
-    """User-facing release sections from the upstream README, newest first.
+    """User-facing release sections from upstream README.md or CHANGELOG.md.
 
-    The public README is the changelog; a clone without those sections simply
-    returns no notes and the dialog falls back to commit subjects.
+    Installed clones read the public README (which is the published
+    changelog). A development clone's README is developer documentation, so
+    its private CHANGELOG.md is tried when the README has no release sections.
     """
-    try:
-        text = git(Path(root), ["show", f"{ref}:README.md"])
-    except Exception:
-        return []
-    return parse_release_notes(text)
+    for name in ("README.md", "CHANGELOG.md"):
+        try:
+            text = git(Path(root), ["show", f"{ref}:{name}"])
+        except Exception:
+            continue
+        notes = parse_release_notes(text)
+        if notes:
+            return notes
+    return []
 
 
 def parse_release_notes(text: str) -> list[ReleaseNote]:

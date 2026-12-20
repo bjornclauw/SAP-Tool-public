@@ -1,5 +1,10 @@
 # SAP Work Order Tool
 
+## 2026.12.20.7 — 2026-12-20
+
+- Print Orders now highlights not-released orders across the whole row in amber, making them easier to spot without using the error red.
+- Settings → Update now shows the actual release notes instead of only a version title when the release notes are not in the README.
+
 ## 2026.12.20.6 — 2026-12-20
 
 - Order Search now loads the IW38 results in the background, recognises SAP columns across languages and layouts, and shows a clear in-window notice when the order-number column is missing instead of guessing.

@@ -571,7 +571,7 @@ class PrintOrdersWindow(BaseToolWindow):
         self._counter_labels: dict[str, tk.Label] = {}
         for status, color in (
             (self.STATUS_PENDING, ui_styles.COLORS["text"]),
-            (self.STATUS_NO_RELEASE, ui_styles.COLORS["text_secondary"]),
+            (self.STATUS_NO_RELEASE, ui_styles.COLORS["warning_text"]),
             (self.STATUS_UNKNOWN, ui_styles.COLORS["text_secondary"]),
             (self.STATUS_DONE, ui_styles.COLORS["success"]),
             (self.STATUS_FAILED, ui_styles.COLORS["error"]),
@@ -702,7 +702,12 @@ class PrintOrdersWindow(BaseToolWindow):
         self.tree["show"] = "headings"
         self.tree.tag_configure("po_done", foreground=ui_styles.COLORS["success"])
         self.tree.tag_configure("po_failed", foreground=ui_styles.COLORS["error"])
-        self.tree.tag_configure("po_no_release", foreground=ui_styles.COLORS["text_secondary"])
+        self.tree.tag_configure(
+            "po_no_release",
+            foreground=ui_styles.COLORS["warning_text"],
+            background=ui_styles.COLORS["warning_light"],
+            font=(ui_styles.FONTS["body"][0], ui_styles.FONTS["body"][1], "bold"),
+        )
         self.tree.tag_configure("po_in_progress", foreground=ui_styles.COLORS["primary"])
         self.tree.tag_configure("po_pending", foreground=ui_styles.COLORS["text"])
 

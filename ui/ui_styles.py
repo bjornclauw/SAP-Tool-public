@@ -59,6 +59,7 @@ COLORS: dict[str, str] = {
     "error": "#d13438",  # Error state
     "error_light": "#fde7e9",  # Error light background
     "warning": "#ff8c00",  # Warning state
+    "warning_text": "#8a4b00",  # Warning text on warning_light rows/notices
     "warning_light": "#fff3e0",  # Warning light background
     "info": "#0078d4",  # Info state
     "info_light": "#e1f0ff",  # Info light background
