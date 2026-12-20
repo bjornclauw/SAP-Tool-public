@@ -1,5 +1,9 @@
 # SAP Work Order Tool
 
+## 2026.12.20.3 — 2026-12-20
+
+- Planner loading the IW38 list now reliably resolves the SAP result grid on systems where SAP reports the grid control name without its type prefix.
+
 ## 2026.12.20.2 — 2026-12-20
 
 - Planner loading the IW38 list now works when SAP omits an extra status/monitor column from the export, and tolerates SAP changing the grid or export-dialog control IDs.

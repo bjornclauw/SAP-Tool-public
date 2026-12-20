@@ -172,7 +172,10 @@ class RealSapBackend(SapBackend):
             except TypeError:  # ... and Index access through Item()
                 child = children.Item(index)
             name = ""
-            for attribute in ("Name", "Id"):
+            # ``Id`` is the full path (its last segment is the exact segment
+            # findById needs, e.g. ``cntlGRID1``). ``Name`` can omit the type
+            # prefix (``GRID1``), so try Id first and keep Name as fallback.
+            for attribute in ("Id", "Name"):
                 try:
                     value = getattr(child, attribute)
                 except Exception:
