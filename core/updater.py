@@ -88,7 +88,8 @@ def run_git(root: Path | str, args: list[str], timeout: int = 120) -> str:
             [git_executable(root), *args],
             cwd=str(root),
             capture_output=True,
-            text=True,
+            encoding="utf-8",
+            errors="replace",
             timeout=timeout,
             creationflags=no_window_flags(),
         )

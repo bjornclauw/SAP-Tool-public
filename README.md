@@ -1,5 +1,9 @@
 # SAP Work Order Tool
 
+## 2026.12.20.9 — 2026-12-20
+
+- Settings → Update now shows the release-note text correctly on Windows PCs using the standard regional text encoding.
+
 ## 2026.12.20.8 — 2026-12-20
 
 - Settings → Update now shows the installed version's release notes even when you are already on the latest version.
