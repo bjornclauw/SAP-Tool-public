@@ -1,5 +1,10 @@
 # SAP Work Order Tool
 
+## 2026.12.20.5 — 2026-12-20
+
+- Print Orders loading the IW38 list now runs in the background, stays aligned while filtering, and shows a clear in-window notice when required or optional columns are missing.
+- Planner now keeps loading cards when optional IW38 columns are missing and shows the same clear in-window notice; a missing order-number column blocks the load and lists the available columns.
+
 ## 2026.12.20.4 — 2026-12-20
 
 - Planner loading the IW38 list now runs in the background, so the Planner window stays responsive while SAP is working.

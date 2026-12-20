@@ -19,6 +19,7 @@ from tools import planner_model as model
 from tools.planner_data import PLANNER_TEAMS, PLANNER_USTATUS
 from ui import ui_styles
 from ui.custom_widgets import BaseToolWindow
+from ui.export_notice import ExportNotice, ExportNoticeBar, column_notice
 
 SAVE_DELAY_MS = 600
 
@@ -183,6 +184,10 @@ class PlannerWindow(BaseToolWindow):
                    "Reload SAP and Send changes are not wired yet")
         )
         status_bar.pack_configure(side="bottom")
+        self._column_notice = ExportNoticeBar(
+            self, side="bottom", fill="x",
+            padx=ui_styles.SPACING["comfortable"],
+            pady=(ui_styles.SPACING["tight"], 0))
         if notice:
             self.report_status(*notice)
         if seeded:
@@ -308,6 +313,10 @@ class PlannerWindow(BaseToolWindow):
     def _reload_sap(self):
         if self.board is None or self._sap_loading:
             return
+        if getattr(self.engine, "async_running", False):
+            self.report_status(
+                "SAP is busy with another action - please wait", "warning")
+            return
         self._sap_loading = True
         try:
             self._import_dir.mkdir(parents=True, exist_ok=True)
@@ -320,6 +329,7 @@ class PlannerWindow(BaseToolWindow):
                        "Could not load SAP orders: {error}", error=str(exc)),
                 "error")
             return
+        self._column_notice.hide()
         self.engine.set_variable("pl_export_done", "0")
         self.engine.set_variable(
             "pl_import_path", str(self._import_dir).replace("\\", "\\\\"))
@@ -376,12 +386,16 @@ class PlannerWindow(BaseToolWindow):
             result = planner_import.load_export(
                 self._import_file, grid_columns, positions, titles)
         except planner_import.PlannerImportError as exc:
-            self.report_status(
-                i18n.t("planner.status.load_failed",
-                       "Could not load SAP orders: {error}", error=str(exc)),
-                "error")
+            notice = (column_notice(exc.resolution, exc.headers, "IW38")
+                      if exc.resolution is not None
+                      else ExportNotice("error", str(exc)))
+            self._column_notice.show(notice)
+            self.report_status(notice.text, "error")
             return
         self.board.replace_tasks(result.cards)
+        notice = (column_notice(result.resolution, result.headers, "IW38")
+                  if result.resolution is not None else None)
+        self._column_notice.show(notice)
         if not result.cards:
             self.report_status(
                 i18n.t("planner.status.loaded_none",

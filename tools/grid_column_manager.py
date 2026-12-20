@@ -30,6 +30,7 @@ class GridColumnManager:
         self.config_data = config_data
         self.available_columns: list[str] = []
         self._stored_rows: list[list[str]] = []
+        self._item_rows: dict[str, list[str]] = {}
         self._parser = SapExportParser()
         self._fields = sap_fields.get_registry()
         self.last_warnings: list[str] = []
@@ -98,6 +99,7 @@ class GridColumnManager:
         except (FileNotFoundError, ValueError) as e:
             self.available_columns = []
             self._stored_rows = []
+            self._item_rows = {}
             self.last_warnings = [str(e)]
             self.treeview.delete(*self.treeview.get_children())
             if self.status_label is not None:
@@ -115,6 +117,7 @@ class GridColumnManager:
             self._apply_columns(all_headers)
         else:
             self._apply_warnings = []
+            self._item_rows = {}
             self.treeview.delete(*self.treeview.get_children())
 
         self.last_warnings = list(parse_warnings) + list(self._apply_warnings)
@@ -272,12 +275,14 @@ class GridColumnManager:
 
         header_to_idx = {h: i for i, h in enumerate(all_headers)}
         self.treeview.delete(*self.treeview.get_children())
+        self._item_rows = {}
         for row in self._stored_rows:
             ordered_vals = [
                 row[header_to_idx[h]] if h in header_to_idx and header_to_idx[h] < len(row) else ""
                 for h in ordered_visible
             ]
-            self.treeview.insert("", "end", values=ordered_vals)
+            item = self.treeview.insert("", "end", values=ordered_vals)
+            self._item_rows[item] = row
 
         self._auto_size_columns(ordered_visible, resolved_display, all_headers)
         self._ensure_scrollbar_packed()
@@ -338,6 +343,11 @@ class GridColumnManager:
         itself alone -- the caller owns what it shows."""
         self.available_columns = []
         self._stored_rows = []
+        self._item_rows = {}
+
+    def row_for_item(self, item: str) -> list[str] | None:
+        """The stored export row behind a tree item, independent of filtering."""
+        return self._item_rows.get(item)
 
     def reapply_config(self) -> None:
         if self._stored_rows:

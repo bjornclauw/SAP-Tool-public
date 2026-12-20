@@ -36,6 +36,8 @@ from pypdf import PdfReader, PdfWriter
 
 from core import config as cfg
 from core import i18n, sap_fields, user_settings
+from core.sap_grid_columns import ColumnResolution, GridProbe
+from tools import iw38_import
 from tools.grid_column_manager import GridColumnManager as GridManager
 from tools.print_history import PrintHistoryStore
 from tools.print_history_view import PrintHistoryPane
@@ -44,6 +46,7 @@ from tools.print_orders_packet import build_packet
 from ui import ui_styles
 from ui.custom_widgets import BaseToolWindow, CustomButton
 from ui.edit_modal import EditModal
+from ui.export_notice import ExportNotice, ExportNoticeBar, column_notice
 from ui.ui_styles import card_frame, styled_frame, styled_label
 
 
@@ -206,7 +209,8 @@ class PrintOrdersWindow(BaseToolWindow):
         super().__init__(parent, engine, titlebar_color=ui_styles.TOOL_COLORS["print_orders"])
         self.title(i18n.t("print_orders.title"))
         self._fields = sap_fields.get_registry()
-        self._column_map: sap_fields.ColumnMap | None = None
+        self._column_resolution: ColumnResolution | None = None
+        self._grid_probe = GridProbe()
         self._order_missing = False
         self._load_warning = ""
         self.geometry("1060x760")
@@ -248,6 +252,7 @@ class PrintOrdersWindow(BaseToolWindow):
         self._list_area = styled_frame(self)
         self._list_area.pack(fill="both", expand=True)
         self._build_filter_bar()
+        self._build_column_notice()
         self._build_status_bar()
         self._build_single_info()
         self._build_treeview()
@@ -602,6 +607,14 @@ class PrintOrdersWindow(BaseToolWindow):
 
         self._refresh_history_btn()
 
+    def _build_column_notice(self):
+        """Persistent in-window warning for missing/mismapped IW38 columns."""
+        self._column_notice = ExportNoticeBar(
+            self._list_area, side="top", fill="x",
+            padx=ui_styles.SPACING["comfortable"],
+            pady=(ui_styles.SPACING["tight"], 0),
+            before=self._filter_bar)
+
     def _build_single_info(self):
         """The IW32 single-order card (shown instead of the list)."""
         frame = styled_frame(self)
@@ -762,6 +775,9 @@ class PrintOrdersWindow(BaseToolWindow):
             return self.report_status("Stop processing first", "warning")
         if self._loading:
             return
+        if getattr(self.engine, "async_running", False):
+            return self.report_status(
+                "SAP is busy with another action - please wait", "warning")
         self._loading = True
         self.engine.set_variable("export_done", "0")
         self._wipe_temp_files()
@@ -772,7 +788,71 @@ class PrintOrdersWindow(BaseToolWindow):
             else "Loading IW38 orders...", "info")
         self.run_script(
             "po_export_iw38_btn", title="Load IW38 Orders",
-            on_success=lambda: self._on_export_done(auto))
+            on_success=lambda: self._on_export_done(auto),
+            on_error=self._on_export_error,
+            background=True)
+
+    def _on_export_error(self, _script_name, message, _line_no, _raw):
+        self._loading = False
+        self.report_status(f"Could not load IW38 orders: {message}", "error")
+        self._refresh_action_state()
+        self._update_empty_state()
+
+    @staticmethod
+    def _as_int(value) -> int:
+        try:
+            return int(float(str(value or "").strip() or 0))
+        except (TypeError, ValueError):
+            return 0
+
+    def _read_grid_probe(self) -> GridProbe:
+        """Read the live IW38 technical positions/titles written by the script."""
+        positions = {
+            tech: self._as_int(
+                self.engine.get_variable(f"po_col_{tech}"))
+            for tech in iw38_import.PROBE_COLUMNS
+        }
+        titles = {
+            tech: str(self.engine.get_variable(f"po_title_{tech}") or "")
+            for tech in iw38_import.TECHNICAL_IDS
+        }
+        return GridProbe(
+            column_count=self._as_int(
+                self.engine.get_variable("po_grid_columns")),
+            positions=positions,
+            titles=titles,
+        )
+
+    def _mapped_index(self, field: str) -> int | None:
+        if self._column_resolution is None:
+            return None
+        return self._column_resolution.index(field)
+
+    def _mapped_header(self, field: str) -> str | None:
+        index = self._mapped_index(field)
+        headers = list(self.grid_manager.available_columns or [])
+        if index is None or not 0 <= index < len(headers):
+            return None
+        return headers[index]
+
+    def _mapped_value(self, field: str, row: list[str]) -> str:
+        index = self._mapped_index(field)
+        if index is None or index >= len(row):
+            return ""
+        return str(row[index]).strip()
+
+    def _tree_value_for(self, item: str, field: str) -> str:
+        header = self._mapped_header(field)
+        if header is None:
+            return ""
+        columns = list(self.tree["columns"])
+        if header not in columns:
+            return ""
+        values = list(self.tree.item(item, "values"))
+        index = columns.index(header)
+        if index >= len(values):
+            return ""
+        return str(values[index]).strip()
 
     def _on_export_done(self, auto: bool = False):
         self._loading = False
@@ -787,6 +867,7 @@ class PrintOrdersWindow(BaseToolWindow):
             self._update_empty_state()
             return
 
+        self._grid_probe = self._read_grid_probe()
         self.grid_manager.populate_from_export(self._import_file)
         self._add_status_column()
 
@@ -807,7 +888,7 @@ class PrintOrdersWindow(BaseToolWindow):
             if not self._load_warning:
                 self.report_status(
                     f"{total} orders loaded ({released} released)", "success")
-        else:
+        elif self._column_resolution is not None:
             self.report_status(
                 "IW38 returned no orders" if auto else "No orders loaded",
                 "warning")
@@ -837,12 +918,31 @@ class PrintOrdersWindow(BaseToolWindow):
             self.tree.column("Progress", width=100, minwidth=0, stretch=False,
                              anchor="center")
 
-        export_headers = self.grid_manager.available_columns or []
-        self._column_map = self._fields.resolve(export_headers)
-        self._order_missing = "order" not in self._column_map
+        export_headers = list(self.grid_manager.available_columns or [])
+        if not export_headers:
+            error = next(
+                (str(warning) for warning in reversed(self.grid_manager.last_warnings)
+                 if warning),
+                "The SAP export has no readable columns",
+            )
+            self._column_resolution = None
+            self._order_missing = True
+            self._load_warning = error
+            self._column_notice.show(ExportNotice("error", error))
+            self.report_status(error, "error")
+            self._all_items = list(self.tree.get_children())
+            if hasattr(self, "_user_status_btn"):
+                self._rebuild_user_status_options()
+            return
+
+        probe = self._grid_probe
+        resolution = iw38_import.resolve_list_columns(
+            export_headers, probe.column_count, probe.positions, probe.titles)
+        self._column_resolution = resolution
+        self._order_missing = resolution.index("order") is None
         status_fields = [
-            field for field in ("system_status", "user_status", "status")
-            if field in self._column_map
+            field for field in ("system_status", "user_status")
+            if resolution.index(field) is not None
         ]
         stored_rows = self.grid_manager._stored_rows
 
@@ -852,10 +952,14 @@ class PrintOrdersWindow(BaseToolWindow):
         unknown_count = 0
         for item in self.tree.get_children():
             vals = list(self.tree.item(item, "values"))
-            row_index = self.tree.index(item)
-            if row_index < len(stored_rows):
+            row = self.grid_manager.row_for_item(item)
+            if row is None:
+                row_index = self.tree.index(item)
+                row = (stored_rows[row_index]
+                       if row_index < len(stored_rows) else None)
+            if row is not None:
                 raw = " ".join(
-                    self._column_map.value(field, stored_rows[row_index])
+                    self._mapped_value(field, row)
                     for field in status_fields
                 )
             else:
@@ -878,21 +982,35 @@ class PrintOrdersWindow(BaseToolWindow):
             self.tree.item(item, values=vals)
             self._apply_row_visual(item, progress)
 
+        notice = column_notice(resolution, export_headers, "IW38")
         self._load_warning = ""
-        if self._order_missing:
-            expected = ", ".join(self._fields.aliases("order")[:6])
-            available = ", ".join(export_headers) or "(none)"
-            self._load_warning = i18n.t(
-                "print_orders.order_column_missing",
-                expected=expected, available=available)
+        if not resolution.ok:
+            if notice is None:
+                notice = ExportNotice(
+                    "error", "Could not map the IW38 export columns")
+            self._load_warning = notice.text
+            self._column_notice.show(notice)
             self.report_status(self._load_warning, "error")
         elif not status_fields:
             self._load_warning = i18n.t("print_orders.status_unknown_warning")
+            detail = notice.display_text if notice is not None else ""
+            self._column_notice.show(
+                ExportNotice("warning", self._load_warning, detail))
             self.report_status(self._load_warning, "warning")
         elif unknown_count:
             self._load_warning = i18n.t(
                 "print_orders.status_unrecognised", count=unknown_count)
+            if notice is not None:
+                self._column_notice.show(notice)
+            else:
+                self._column_notice.hide()
             self.report_status(self._load_warning, "warning")
+        elif notice is not None:
+            self._load_warning = notice.text
+            self._column_notice.show(notice)
+            self.report_status(self._load_warning, "warning")
+        else:
+            self._column_notice.hide()
 
         # Column config re-applies rebuild the rows (new item ids), so keep the
         # filter/action state pointing at the live items.
@@ -962,12 +1080,10 @@ class PrintOrdersWindow(BaseToolWindow):
 
     def _user_status_column_index(self) -> int:
         cols = list(self.tree["columns"])
-        if self._column_map is None:
-            return -1
-        # Prefer the dedicated user-status column; fall back to a combined
-        # status column before the system status.
-        for field in ("user_status", "status", "system_status"):
-            header = self._column_map.header(field)
+        # Prefer the dedicated user-status column; fall back to the system
+        # status only when no user-status column is mapped.
+        for field in ("user_status", "system_status"):
+            header = self._mapped_header(field)
             if header in cols:
                 return cols.index(header)
         return -1
@@ -2115,7 +2231,13 @@ class PrintOrdersWindow(BaseToolWindow):
 
     # ── row helpers ─────────────────────────────────────────────────────────
     def _stored_row(self, item: str) -> list[str] | None:
-        """The export row behind a tree item, even when a column is hidden."""
+        """The export row behind a tree item, even when a column is hidden
+        or other rows are filtered out."""
+        row_for_item = getattr(self.grid_manager, "row_for_item", None)
+        if callable(row_for_item):
+            row = row_for_item(item)
+            if row is not None:
+                return row
         rows = getattr(self.grid_manager, "_stored_rows", [])
         try:
             index = self.tree.index(item)
@@ -2127,52 +2249,32 @@ class PrintOrdersWindow(BaseToolWindow):
 
     def _workcenter_for(self, item: str | None) -> str:
         value = ""
-        if item is not None and self._column_map is not None:
+        if item is not None:
             row = self._stored_row(item)
             if row is not None:
-                value = self._column_map.value("work_center", row)
+                value = self._mapped_value("work_center", row)
             else:
-                values = list(self.tree.item(item, "values"))
-                columns = list(self.tree["columns"])
-                header = self._column_map.header("work_center")
-                if header in columns:
-                    index = columns.index(header)
-                    if index < len(values):
-                        value = str(values[index]).strip()
+                value = self._tree_value_for(item, "work_center")
         if not value and (item is None or getattr(self, "_run_kind", "") == "single"):
             value = str(self.engine.get_variable("po_iw_workplace", "")).strip()
         return value
 
     def _revision_for(self, item: str | None) -> str:
-        if item is None or self._column_map is None:
+        if item is None:
             return ""
         row = self._stored_row(item)
         if row is not None:
-            return self._column_map.value("revision", row)
-        values = list(self.tree.item(item, "values"))
-        columns = list(self.tree["columns"])
-        header = self._column_map.header("revision")
-        if header in columns:
-            index = columns.index(header)
-            if index < len(values):
-                return str(values[index]).strip()
-        return ""
+            return self._mapped_value("revision", row)
+        return self._tree_value_for(item, "revision")
 
     def _short_text_for(self, item: str | None) -> str:
-        if item is None or self._column_map is None:
+        if item is None:
             return ""
         row = self._stored_row(item)
         if row is not None:
-            return self._column_map.value("short_text", row)
-        values = list(self.tree.item(item, "values"))
+            return self._mapped_value("short_text", row)
         # Values follow the treeview's display order, not the export order.
-        columns = list(self.tree["columns"])
-        header = self._column_map.header("short_text")
-        if header in columns:
-            index = columns.index(header)
-            if index < len(values):
-                return str(values[index]).strip()
-        return ""
+        return self._tree_value_for(item, "short_text")
 
     def _item_for_order(self, order: str) -> str | None:
         for item in self._all_items:
@@ -2183,14 +2285,14 @@ class PrintOrdersWindow(BaseToolWindow):
     def _add_order_row(self, order: str, short_text: str) -> str | None:
         """Give a typed/opened order a DONE-able row when a list is loaded."""
         cols = list(self.tree["columns"])
-        if not cols or self._order_missing or self._column_map is None:
+        if not cols or self._order_missing or self._column_resolution is None:
             return None
         values = [""] * len(cols)
         order_idx = self._order_col_idx()
         if order_idx < 0:
             return None
         values[order_idx] = order
-        text_header = self._column_map.header("short_text")
+        text_header = self._mapped_header("short_text")
         if text_header in cols:
             values[cols.index(text_header)] = short_text
         if "Progress" in cols:
@@ -2211,24 +2313,20 @@ class PrintOrdersWindow(BaseToolWindow):
     def _order_col_idx(self) -> int:
         """The order-number column's position in this treeview, or -1.
 
-        Resolved from the stable ``order`` field, never from a header list,
-        so a localised or reordered export still works.
+        Resolved from the stable ``order`` field mapped against the live IW38
+        grid, never from a header list.
         """
         cols = list(self.tree["columns"])
-        if self._column_map is None:
-            return -1
-        header = self._column_map.header("order")
+        header = self._mapped_header("order")
         if header in cols:
             return cols.index(header)
         return -1
 
     def _order_num(self, item: str) -> str:
         row = self._stored_row(item)
-        if row is not None and self._column_map is not None:
-            return self._column_map.value("order", row)
-        v = self.tree.item(item, "values")
-        idx = self._order_col_idx()
-        return str(v[idx]).strip() if v and 0 <= idx < len(v) else ""
+        if row is not None:
+            return self._mapped_value("order", row)
+        return self._tree_value_for(item, "order")
 
     def _row_status(self, item: str) -> str:
         v = self.tree.item(item, "values")
@@ -2352,6 +2450,11 @@ class PrintOrdersWindow(BaseToolWindow):
         self._row_errors.clear()
         self._merged_signature = ()
         self._reset_session_outputs()
+        self._grid_probe = GridProbe()
+        self._column_resolution = None
+        self._order_missing = False
+        self._load_warning = ""
+        self._column_notice.hide()
         self._filter_var.set("")
         self._rebuild_user_status_options()
         self._apply_filter()
