@@ -38,7 +38,7 @@ TOOL_BUTTON_PREFIXES = {
     "purchase_request": ("prh_", "atb_"),
     "print_orders": ("po_", "os_"),
     "sap_import": ("si_",),
-    "planner": (),
+    "planner": ("pl_",),
     "revisions": (),
 }
 TOOL_EXTRA_BUTTONS = {

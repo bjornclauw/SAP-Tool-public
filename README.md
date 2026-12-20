@@ -1,5 +1,11 @@
 # SAP Work Order Tool
 
+## 2026.12.20.1 — 2026-12-20
+
+- Planner: a new work-order board is available for Power Users, with team swimlanes, per-day ordering, an hour-by-hour Day timeline for planned start/finish dates and times, overlap warnings, technician rosters with colours/highlighting, and priorities 1–8.
+- Planner can load the open IW38 work-order list from SAP. Loading works across SAP languages, column orders and column widths, and clearly reports missing required columns.
+- Planner saves card edits and view state locally for later SAP updates.
+
 ## 2026.11.25.1 — 2026-11-25
 
 - Print Orders team summaries now follow the chosen tool-window language (Dutch, French, English or Spanish), with larger labels, slightly larger order images and a clearer technician table with no notes line.

@@ -108,23 +108,70 @@ IW32_ATTACH_EXPORT = [
      "Metadata": "PROFORMA", "Status": "Uploaded"},
 ]
 
-# IW38 order search grid (includes released rows for the print check).
+# IW38 order search grid: technical ALV column ids in layout order, plus the
+# text-export mirror (same columns minus the status-light icon, with SAP
+# display headers). The Planner loader reads technical positions from the grid
+# and rows from the export.
+IW38_ORDER_COLUMNS = (
+    "LIGHTS", "PM_SELECTED", "USTXT", "GEWRK", "PRIOK", "AUART", "ILART",
+    "AUFNR", "TPLNR", "ERDAT", "KTEXT", "STTXT", "ERNAM", "REVNR", "AENAM",
+    "GSTRP", "GLUZP", "GLTRP", "GSUZP",
+)
+IW38_ORDER_EXPORT_COLUMNS = (
+    "Sel.", "Gebr.stat.", "Ver.WerkPl", "P", "Srt", "OPS", "Order",
+    "Functieplaats", "Inv.datum", "Omschrijving", "Systeemstatus", "Auteur",
+    "Revisie", "Bewerker", "Basisstart", "Basiseinde", "Basiseinde (2)",
+    "Begin tijd",
+)
+
+
+def _iw38_order(**values):
+    """One grid row in IW38_ORDER_COLUMNS order."""
+    return {column: values.get(column, "")
+            for column in IW38_ORDER_COLUMNS}
+
+
 IW38_ORDERS = [
-    {"Order": "4001234", "Type": "PM02", "Description": "Pump repair - north unit",
-     "Status": "CRTD", "PlannerGroup": "WP-G", "FunLocation": "CLWA-P03-FR",
-     "Revision": "R2024-001", "BasicStart": "12.01.2024", "ARBPL": "ME-01"},
-    {"Order": "4001235", "Type": "PM01", "Description": "Valve replacement - line 3",
-     "Status": "REL", "PlannerGroup": "Ex-VERM", "FunLocation": "CLWA-P02-BR",
-     "Revision": "R2024-002", "BasicStart": "15.03.2024", "ARBPL": "ME-02"},
-    {"Order": "4001236", "Type": "PM03", "Description": "Electrical inspection",
-     "Status": "REL", "PlannerGroup": "WP-G", "FunLocation": "CLWA-P01-EL",
-     "Revision": "", "BasicStart": "22.06.2024", "ARBPL": "ME-03"},
-    {"Order": "4001237", "Type": "PM02", "Description": "Bearing replacement",
-     "Status": "REL", "PlannerGroup": "Ex-VERM", "FunLocation": "CLWA-P03-FR",
-     "Revision": "R2024-003", "BasicStart": "02.09.2024", "ARBPL": "ME-01"},
-    {"Order": "4001238", "Type": "PM01", "Description": "Piping overhaul - section B",
-     "Status": "CRTD", "PlannerGroup": "WP-G", "FunLocation": "CLWA-P04-PI",
-     "Revision": "", "BasicStart": "10.10.2024", "ARBPL": "ME-02"},
+    _iw38_order(
+        PM_SELECTED="X", USTXT="10CR", GEWRK="EX-VERM", PRIOK="",
+        AUART="ZA02", AUFNR="4158634", TPLNR="CLWA-P03-PE-ABA01",
+        ERDAT="21.04.2026", KTEXT="L3 aanvoer weegbunker",
+        STTXT="VRIJ AFRV GMCP VOCA", ERNAM="DIEDERIKLE", REVNR="5226_ALL",
+        AENAM="MOHAAKALA", GSTRP="24.12.2026", GLUZP="06:00:00",
+        GLTRP="04.01.2027", GSUZP="06:00:00",
+    ),
+    _iw38_order(
+        PM_SELECTED="X", USTXT="10CR", GEWRK="WP-G", PRIOK="1",
+        AUART="ZA02", ILART="OVR", AUFNR="4206620",
+        TPLNR="CLWA-POE-PP-FCO01-P10596", ERDAT="03.12.2026",
+        KTEXT="courroies pompe uasb vers aerobie",
+        STTXT="VRIJ AFRV GMCP VOCA", ERNAM="CHRISTOPHEBO", REVNR="5226_ALL",
+        AENAM="CHRISTOPHEBO", GSTRP="24.12.2026", GLUZP="06:00:00",
+        GLTRP="04.01.2027", GSUZP="06:00:00",
+    ),
+    _iw38_order(
+        PM_SELECTED="X", USTXT="60RE", GEWRK="WP-G", PRIOK="6",
+        AUART="ZA03", ILART="REP", AUFNR="4191743",
+        TPLNR="CLWA-P04-CP-LDC01-P00954", ERDAT="29.09.2026",
+        KTEXT="10H30 (magneetboor, nog stukken nodig)",
+        STTXT="VRIJ DTRU AFRV GMCP VOCA", ERNAM="BJORNCL",
+        REVNR="5226_ALL", AENAM="BJORNCL", GSTRP="24.12.2026",
+        GLUZP="06:00:00", GLTRP="04.01.2027", GSUZP="06:00:00",
+    ),
+    _iw38_order(
+        PM_SELECTED="X", USTXT="60RE", GEWRK="WP-M-E", PRIOK="3",
+        AUART="ZA03", ILART="REP", AUFNR="4206262",
+        TPLNR="CLWA-POE-PP-FCO01-P10595", ERDAT="02.12.2026",
+        KTEXT="pompe 2 anaerobie 1", STTXT="VRIJ AFRV GMCP VOCA",
+        ERNAM="ROBINSE", REVNR="5226_ALL", AENAM="", GSTRP="24.12.2026",
+        GLUZP="06:00:00", GLTRP="04.01.2027", GSUZP="06:00:00",
+    ),
+]
+_IW38_EXPORT_TECHS = IW38_ORDER_COLUMNS[1:]  # text export omits LIGHTS
+IW38_ORDER_EXPORT = [
+    {header: row[tech]
+     for header, tech in zip(IW38_ORDER_EXPORT_COLUMNS, _IW38_EXPORT_TECHS)}
+    for row in IW38_ORDERS
 ]
 
 DATASETS = {
@@ -132,6 +179,7 @@ DATASETS = {
     "iw32_attach_read": IW32_ATTACH_READ,
     "iw32_attach_export": IW32_ATTACH_EXPORT,
     "iw38_orders": IW38_ORDERS,
+    "iw38_orders_export": IW38_ORDER_EXPORT,
 }
 
 # --- PR screen paths ---------------------------------------------------------
@@ -177,7 +225,8 @@ TRANSACTIONS = {
         "grid": "iw32_attach_read", "export": "iw32_attach_export",
         "sbar": _NO_DOC, "scalars": SCALARS,
     },
-    "IW38": {"grid": "iw38_orders", "export": "iw38_orders", "sbar": _NO_DOC, "scalars": {}},
+    "IW38": {"grid": "iw38_orders", "export": "iw38_orders_export",
+             "sbar": _NO_DOC, "scalars": {}},
     "ME51N": {
         "grid": "me5a_pr", "export": "me5a_pr",
         "sbar": {"text": "Purchase requisition 10012345 created", "type": "S"}, "scalars": {},

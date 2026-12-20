@@ -42,6 +42,7 @@ _METHOD_NAMES = {
     "doubleclickcurrentcell",
     "extractdata",
     "getcellvalue",
+    "getcolumnposition",
     "maximize",
     "modifycell",
     "press",
@@ -127,6 +128,7 @@ class FakeSession:
     def __init__(self, scenario: dict):
         self._scenario = scenario
         self._datasets: dict = scenario.get("datasets", {})
+        self._dataset_columns: dict = scenario.get("dataset_columns", {})
         self._transactions: dict = scenario.get("transactions", {})
         self._defaults: dict = scenario.get("defaults", {})
         self.current_transaction: str | None = self._defaults.get(
@@ -211,7 +213,8 @@ class FakeSession:
             # but writing the grid there would clobber the real file.
             if self._dy_path and str(value).lower().endswith(".txt"):
                 self.last_export_file = self._write_export(
-                    self.export_rows(), self._dy_path, self._dy_filename
+                    self.export_rows(), self._dy_path, self._dy_filename,
+                    self.export_columns(),
                 )
             return
         # Every other assignment (selected, key, caretPosition, current cell,
@@ -226,6 +229,8 @@ class FakeSession:
             return self._sbar_value(m)
         if m == "rowcount":
             return str(len(self.grid_rows()))
+        if m == "columncount":
+            return str(len(self.grid_columns()))
         scalar = self._scalar_value(path, member)
         if scalar is not None:
             return scalar
@@ -239,9 +244,16 @@ class FakeSession:
             return self.grid_rows()
         if m == "populategridview":
             grid_name = args[0] if args else "export"
-            return self._write_export(self.export_rows(), "tempexport", f"{grid_name}.txt")
+            return self._write_export(self.export_rows(), "tempexport",
+                                      f"{grid_name}.txt", self.export_columns())
         if m == "getcellvalue" and len(args) >= 2:
             return self._cell_value(args[0], args[1])
+        if m == "getcolumnposition" and args:
+            columns = self.grid_columns()
+            try:
+                return columns.index(str(args[0])) + 1
+            except ValueError as exc:
+                raise FakeComError(f"Column not found: {args[0]}") from exc
         # sendVKey / press / select / setFocus / modifyCell / pressToolbarButton
         # and friends are accepted no-ops.
         return None
@@ -252,6 +264,20 @@ class FakeSession:
         if name is None:
             return []
         return self._datasets.get(name, [])
+
+    def grid_columns(self, transaction: str | None = None) -> list[str]:
+        name = self._dataset_name("grid", transaction)
+        if name and name in self._dataset_columns:
+            return list(self._dataset_columns[name])
+        rows = self.grid_rows(transaction)
+        return list(rows[0].keys()) if rows else []
+
+    def export_columns(self, transaction: str | None = None) -> list[str]:
+        name = self._dataset_name("export", transaction)
+        if name and name in self._dataset_columns:
+            return list(self._dataset_columns[name])
+        rows = self.export_rows(transaction)
+        return list(rows[0].keys()) if rows else []
 
     def export_rows(self, transaction: str | None = None) -> list[dict]:
         name = self._dataset_name("export", transaction)
@@ -278,14 +304,15 @@ class FakeSession:
             return ""
         return value
 
-    def _write_export(self, data: list[dict], path: str, filename: str) -> str | None:
+    def _write_export(self, data: list[dict], path: str, filename: str,
+                      columns: list[str] | None = None) -> str | None:
         if not data or not path or not filename:
             logger.warning("[fake] No data or path for export generation")
             return None
         if "*" in str(path) or "*" in str(filename):
             # The coverage replay passes normalised wildcards, not real paths.
             return None
-        headers = list(data[0].keys())
+        headers = list(columns or data[0].keys())
         export_file = Path(path) / filename
         lines = ["\t".join(headers)]
         lines += ["\t".join(str(row.get(h, "")) for h in headers) for row in data]

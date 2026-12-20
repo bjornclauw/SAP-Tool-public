@@ -76,6 +76,7 @@ data/atb_history.json
 
 # Planner board (per-machine)
 data/planner.json
+data/planner.*.json
 
 # Print Orders output + history (per-machine)
 data/print_output/
