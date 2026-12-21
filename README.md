@@ -1,5 +1,10 @@
 # SAP Work Order Tool
 
+## 2026.12.21.8 — 2026-12-21
+
+- Planner technician pills use a slightly larger font, highlight a technician's cards when hovering anywhere on the pill, and keep the inline rename box aligned with the pill row.
+- Planner team headers now have a visible border and hover highlight; collapsed team lanes show a clear Collapsed badge, roomier text, and a visible card counter in Day view as well as Week view.
+
 ## 2026.12.21.7 — 2026-12-21
 
 - Planner team lanes now show planned hours from the actual SAP start/stop times, only collapse or expand when clicking the team header, and give the header text more breathing room.

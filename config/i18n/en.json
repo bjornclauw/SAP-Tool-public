@@ -220,6 +220,7 @@
   "planner.rail.count": "{count} cards",
   "planner.lane.stats": "{count} orders · {hours}h",
   "planner.lane.high": "{count} high priority",
+  "planner.lane.collapsed": "Collapsed",
   "planner.header.single": " · single day",
   "planner.header.team": "TEAM",
   "planner.teams.window": "Teams on the board",

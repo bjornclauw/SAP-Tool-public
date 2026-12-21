@@ -73,7 +73,7 @@ class PlannerBoard(ctk.CTkFrame):
     D_BACKLOG_FOLDED = 40
     D_HEADER = 56
     D_LANE_PAD = 10
-    D_LANE_COLLAPSED = 56
+    D_LANE_COLLAPSED = 64
     D_CAP = 3
     D_DAY_CAP = 8
     D_CARD_H = 56
@@ -148,6 +148,7 @@ class PlannerBoard(ctk.CTkFrame):
         self._d_tech_pin: str | None = None
         self._d_tech_hover: str | None = None
         self._d_hover_day: date | None = None
+        self._d_hover_lane: str | None = None
         saved_week = model.coerce_date(ui_state.get("week_start"))
         saved_day = model.coerce_date(ui_state.get("day"))
         if saved_day is not None:
@@ -238,6 +239,7 @@ class PlannerBoard(ctk.CTkFrame):
         self._d_font_title = tkfont.Font(family="Segoe UI", size=8)
         self._d_font_tiny = tkfont.Font(family="Segoe UI", size=7,
                                         weight="bold")
+        self._d_font_roster = tkfont.Font(family="Segoe UI", size=8)
         self._d_font_badge_small = tkfont.Font(family="Segoe UI", size=6,
                                                weight="bold")
         self._d_font_order_compact = tkfont.Font(family="Segoe UI", size=8,
@@ -310,6 +312,7 @@ class PlannerBoard(ctk.CTkFrame):
         self._d_selected = None
         self._d_tech_pin = None
         self._d_tech_hover = None
+        self._d_hover_lane = None
         self._d_render_detail()
         self._d_redraw()
         self._d_render_rail()
@@ -1148,6 +1151,7 @@ class PlannerBoard(ctk.CTkFrame):
 
     def _d_view_changed(self, reset_x=True):
         self._d_hover_day = None
+        self._d_hover_lane = None
         if self._d_mode == "day":
             if reset_x or not self._d_day_view_set:
                 self._d_xoffset = self._d_day_default_xoffset()
@@ -1313,6 +1317,7 @@ class PlannerBoard(ctk.CTkFrame):
         self._d_tech_pin = None
         self._d_tech_hover = None
         self._d_hover_day = None
+        self._d_hover_lane = None
         self.planner_tasks = []
         self._d_selection = []
         self._d_selected = None

@@ -1002,14 +1002,19 @@ def hover(board, event):
     if board._d_drag:
         return
     kind, data = board._d_at(event.x, event.y)
-    hover_tech = (data[1] if kind == "tech-hi" else None)
+    hover_tech = (data[1] if kind in ("tech-hi", "tech-name", "tech-del")
+                  else None)
     hover_day = data if kind == "day-header" else None
+    hover_lane = data if kind == "lane" else None
     changed = False
     if hover_tech != board._d_tech_hover:
         board._d_tech_hover = hover_tech
         changed = True
     if hover_day != getattr(board, "_d_hover_day", None):
         board._d_hover_day = hover_day
+        changed = True
+    if hover_lane != getattr(board, "_d_hover_lane", None):
+        board._d_hover_lane = hover_lane
         changed = True
     if changed and board._d_roster_editor is None:
         board._d_redraw()
@@ -1041,10 +1046,12 @@ def hover(board, event):
 
 def leave(board, _event=None):
     if (board._d_tech_hover is None
-            and getattr(board, "_d_hover_day", None) is None):
+            and getattr(board, "_d_hover_day", None) is None
+            and getattr(board, "_d_hover_lane", None) is None):
         return
     board._d_tech_hover = None
     board._d_hover_day = None
+    board._d_hover_lane = None
     if board._d_roster_editor is None:
         board._d_redraw()
 

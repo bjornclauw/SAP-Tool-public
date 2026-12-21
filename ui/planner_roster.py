@@ -6,6 +6,7 @@ import tkinter as tk
 
 from tools import planner_model as model
 from ui import ui_styles
+from ui.planner_board_paint import LANE_ROSTER_Y
 from ui.planner_detail import (
     message_text,
 )
@@ -18,6 +19,11 @@ LIGHT_BORDER = P["border"]
 LIGHT_TEXT = P["text"]
 LIGHT_MUTED = P["muted"]
 
+ROSTER_CHIP_H = 18
+ROSTER_ROW_STEP = 21
+ROSTER_GAP = 4
+ROSTER_ADD_W = 20
+
 
 def roster_layout(board, team, width):
     """Wrap the team's technician chips inside ``width``.
@@ -28,24 +34,23 @@ def roster_layout(board, team, width):
     """
     names = list(board._d_roster.get(team, ()))
     width = max(40, width)
-    row_h = 17
-    gap = 4
+    gap = ROSTER_GAP
     x = 0
     y = 0
     chips = []
     for name in names:
-        label = board._d_fit(name, board._d_font_tiny, max(12, width - 32))
-        w = min(width, max(46, int(board._d_font_tiny.measure(label)) + 28))
+        label = board._d_fit(name, board._d_font_roster, max(12, width - 34))
+        w = min(width, max(52, int(board._d_font_roster.measure(label)) + 32))
         if x and x + w > width:
             x = 0
-            y += row_h + 3
+            y += ROSTER_ROW_STEP
         chips.append((name, label, x, y, w))
         x += w + gap
-    add_w = 18
+    add_w = ROSTER_ADD_W
     if x and x + add_w > width:
         x = 0
-        y += row_h + 3
-    return chips, (x, y, add_w), y + row_h
+        y += ROSTER_ROW_STEP
+    return chips, (x, y, add_w), y + ROSTER_CHIP_H
 
 def draw_roster(board, team, x0, y0, width):
     """Draw the technician subheader and register its inline hit targets."""
@@ -54,30 +59,31 @@ def draw_roster(board, team, x0, y0, width):
     active_tech = board._d_highlight_tech()
     for name, label, cx, cy, w in chips:
         x1, y1 = x0 + cx, y0 + cy
-        x2, y2 = x1 + w, y1 + 16
+        x2, y2 = x1 + w, y1 + ROSTER_CHIP_H
         colour = board._d_tech_color(name)
         marked = name == active_tech
-        board._d_round_on(canvas, x1, y1, x2, y2, 5,
+        board._d_round_on(canvas, x1, y1, x2, y2, 6,
                          fill=colour if marked else P["chip"],
                          outline=colour if marked else P["card_border"])
-        dot_x = x1 + 7
-        canvas.create_oval(dot_x - 2.5, y1 + 5.5, dot_x + 2.5, y1 + 10.5,
+        dot_x = x1 + 8
+        canvas.create_oval(dot_x - 2.5, y1 + 6.5, dot_x + 2.5, y1 + 11.5,
                            fill="#ffffff" if marked else colour, outline="")
-        canvas.create_text(x1 + 13, y1 + 8, text=label, anchor="w",
+        canvas.create_text(x1 + 15, y1 + 9, text=label, anchor="w",
                            fill="#ffffff" if marked else P["title"],
-                           font=("Segoe UI", 7))
-        canvas.create_text(x2 - 6, y1 + 8, text="\u00d7", anchor="center",
+                           font=board._d_font_roster)
+        canvas.create_text(x2 - 7, y1 + 9, text="\u00d7", anchor="center",
                            fill="#ffffff" if marked else P["soft"],
-                           font=("Segoe UI", 7, "bold"))
-        board._d_hit((x1, y1, x1 + 12, y2, "tech-hi", (team, name)))
-        board._d_hit((x1 + 12, y1, x2 - 12, y2, "tech-name", (team, name)))
-        board._d_hit((x2 - 12, y1, x2, y2, "tech-del", (team, name)))
+                           font=("Segoe UI", 8, "bold"))
+        board._d_hit((x1, y1, x1 + 13, y2, "tech-hi", (team, name)))
+        board._d_hit((x1 + 13, y1, x2 - 13, y2, "tech-name", (team, name)))
+        board._d_hit((x2 - 13, y1, x2, y2, "tech-del", (team, name)))
     ax, ay = x0 + add[0], y0 + add[1]
-    board._d_round_on(canvas, ax, ay, ax + add[2], ay + 16, 5,
+    board._d_round_on(canvas, ax, ay, ax + add[2], ay + ROSTER_CHIP_H, 6,
                      fill=P["panel"], outline=P["accent"])
-    canvas.create_text(ax + add[2] / 2, ay + 8, text="+", anchor="center",
-                       fill=P["accent"], font=("Segoe UI", 9, "bold"))
-    board._d_hit((ax, ay, ax + add[2], ay + 16, "tech-add", team))
+    canvas.create_text(ax + add[2] / 2, ay + ROSTER_CHIP_H / 2, text="+",
+                       anchor="center", fill=P["accent"],
+                       font=("Segoe UI", 10, "bold"))
+    board._d_hit((ax, ay, ax + add[2], ay + ROSTER_CHIP_H, "tech-add", team))
     return height
 
 def close_roster_editor(board):
@@ -98,21 +104,23 @@ def open_roster_editor(board, team, old=""):
     lane_y = board._d_find_lane_y(team)
     if lane_y is None:
         return
-    row_y = 0
+    chips, add, _height = board._d_roster_layout(team,
+                                                 board._d_gutter() - 20)
+    row_y = add[1]
     if old:
-        chips = board._d_roster_layout(team, board._d_gutter() - 20)[0]
         chip = next((c for c in chips if c[0] == old), None)
         if chip is not None:
             row_y = chip[3]
-    y = lane_y + 35 + row_y
+    y = lane_y + LANE_ROSTER_Y + row_y
     entry = tk.Entry(
-        board._d_canvas, font=("Segoe UI", 8), bg=P["panel"],
+        board._d_canvas, font=("Segoe UI", 9), bg=P["panel"],
         fg=LIGHT_TEXT, insertbackground=LIGHT_TEXT, relief="flat",
         highlightthickness=1, highlightbackground=P["accent"],
         highlightcolor=P["accent"],
     )
     entry.place(x=10, y=max(board.D_HEADER, y - 1),
-                width=max(80, board._d_gutter() - 24), height=20)
+                width=max(88, board._d_gutter() - 24),
+                height=ROSTER_CHIP_H + 2)
     entry.insert(0, old)
     entry.select_range(0, "end")
     entry.focus_set()

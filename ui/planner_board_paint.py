@@ -21,10 +21,10 @@ LIGHT_BORDER = P["border"]
 LIGHT_TEXT = P["text"]
 LIGHT_MUTED = P["muted"]
 
-LANE_ROSTER_Y = 44
+LANE_ROSTER_Y = 46
 LANE_STATS_GAP = 10
 LANE_BAR_GAP = 16
-LANE_HEADER_PAD = 10
+LANE_HEADER_PAD = 6
 
 
 def lane_header_height(board, team):
@@ -368,10 +368,20 @@ def lane_panel(board, team, y, h, items):
     canvas.create_rectangle(gutter, top, board._d_days_x(), y + h,
                             fill=P["rail"] if general else P["lane"],
                             outline=P["rail_border"] if general else "")
+    collapsed = team in board._d_collapsed
     header_h = min(h, lane_header_height(board, team))
+    header_bottom = min(y + header_h, y + h)
+    hovered = team == getattr(board, "_d_hover_lane", None)
+    if header_bottom > top + 2:
+        header_fill = (P["accent_soft"] if hovered else
+                       (P["chip"] if collapsed else LIGHT_PANEL))
+        header_outline = (P["accent"] if hovered else
+                          (P["soft"] if collapsed else P["card_border"]))
+        board._d_round_on(canvas, 2, top + 1, gutter - 2,
+                          header_bottom - 1, 8, fill=header_fill,
+                          outline=header_outline, width=1)
     board._d_hit((0, y, gutter, y + header_h, "lane", team))
     board._d_hit((gutter, y, board._d_days_x(), y + h, "backlog", team))
-    collapsed = team in board._d_collapsed
     chevron = "\u25b8" if collapsed else "\u25be"
     title = (tr("planner.lane.backlog_title", "{team} \u00b7 backlog",
                 team=team) if general else team)
@@ -380,15 +390,29 @@ def lane_panel(board, team, y, h, items):
     hours_label = hours_text(hours)
     backlog = [t for t in items if model.in_team_backlog(t)]
     folded_x = gutter + board._d_backlog_w() / 2
+    title_colour = (P["accent"] if hovered else
+                    (P["rail_label"] if general else LIGHT_TEXT))
+    chevron_colour = P["accent"] if hovered or collapsed else LIGHT_MUTED
 
     if collapsed:
-        canvas.create_text(12, y + 14, text=chevron, anchor="nw",
-                           fill=LIGHT_MUTED, font=("Segoe UI", 10, "bold"))
-        canvas.create_text(28, y + 11, text=board._d_fit(
-            title, title_font, gutter - 34), anchor="nw",
-            fill=P["rail_label"] if general else LIGHT_TEXT,
-            font=("Segoe UI", 10, "bold"))
-        canvas.create_text(28, y + 29,
+        badge_font = tkfont.Font(family="Segoe UI", size=6, weight="bold")
+        badge_text = tr("planner.lane.collapsed", "Collapsed").upper()
+        badge_x2 = gutter - 6
+        badge_x1 = max(28, badge_x2 - max(
+            46, int(badge_font.measure(badge_text)) + 12))
+        badge_y1, badge_y2 = y + 8, y + 22
+        canvas.create_text(12, y + 12, text=chevron, anchor="nw",
+                           fill=chevron_colour, font=("Segoe UI", 10, "bold"))
+        canvas.create_text(28, y + 9, text=board._d_fit(
+            title, title_font, max(12, badge_x1 - 32)), anchor="nw",
+            fill=title_colour, font=("Segoe UI", 10, "bold"))
+        board._d_round_on(canvas, badge_x1, badge_y1, badge_x2, badge_y2, 5,
+                          fill=P["accent"], outline="")
+        canvas.create_text((badge_x1 + badge_x2) / 2,
+                           (badge_y1 + badge_y2) / 2,
+                           text=badge_text, anchor="center",
+                           fill=P["accent_ink"], font=badge_font)
+        canvas.create_text(28, y + 30,
                            text=tr("planner.lane.stats",
                                    "{count} orders \u00b7 {hours}h",
                                    count=len(items), hours=hours_label),
@@ -403,15 +427,14 @@ def lane_panel(board, team, y, h, items):
         return
 
     canvas.create_text(12, y + 11, text=chevron, anchor="nw",
-                       fill=LIGHT_MUTED, font=("Segoe UI", 10, "bold"))
+                       fill=chevron_colour, font=("Segoe UI", 10, "bold"))
     canvas.create_text(28, y + 9, text=board._d_fit(
         title, title_font, gutter - 34), anchor="nw",
-        fill=P["rail_label"] if general else LIGHT_TEXT,
-        font=("Segoe UI", 10, "bold"))
-    canvas.create_text(10, y + 29,
+        fill=title_colour, font=("Segoe UI", 10, "bold"))
+    canvas.create_text(10, y + 30,
                        text=tr("planner.lane.technicians",
                                "TECHNICIANS").upper(),
-                       anchor="nw", fill=LIGHT_MUTED,
+                       anchor="nw", fill=P["accent"] if hovered else LIGHT_MUTED,
                        font=("Segoe UI", 7, "bold"))
     roster_h = board._d_draw_roster(team, 10, y + LANE_ROSTER_Y, gutter - 20)
     stats_y = y + LANE_ROSTER_Y + roster_h + LANE_STATS_GAP
@@ -445,7 +468,7 @@ def collapsed_strip(board, items, y, h):
     x_start = board._d_days_x() - board._d_xoffset
     backlog = [t for t in items if model.in_team_backlog(t)]
     if not board._d_backlog_folded:
-        canvas.create_text(board._d_gutter() + 10, y + 18,
+        canvas.create_text(board._d_gutter() + 10, y + 20,
                            text=tr("planner.lane.unplanned",
                                    "{count} unplanned", count=len(backlog)),
                            anchor="nw",
@@ -459,17 +482,19 @@ def collapsed_strip(board, items, y, h):
                     and t["start_date"] <= day <= t["stop_date"]]
         if not covering:
             continue
-        canvas.create_text(x + 10, y + 10, text=f"{len(covering)}",
+        if board._d_mode == "day":
+            x = board._d_days_x()
+        canvas.create_text(x + 12, y + 12, text=f"{len(covering)}",
                            anchor="nw", fill=LIGHT_TEXT,
                            font=("Segoe UI", 10, "bold"))
         for offset, task in enumerate(sorted(
                 covering, key=lambda t: t["priority"])[:3]):
             colour = PRIORITY_BY_CODE.get(task["priority"], P["warn"])
-            cx = x + 12 + offset * 12
-            canvas.create_oval(cx - 3, y + 29, cx + 3, y + 35,
+            cx = x + 14 + offset * 12
+            canvas.create_oval(cx - 3, y + 32, cx + 3, y + 38,
                                fill=colour, outline="")
     high = sum(1 for task in items if task["priority"] == "1")
-    canvas.create_text(28, y + 38,
+    canvas.create_text(28, y + 46,
                        text=tr("planner.lane.high", "{count} high priority",
                                count=high),
                        anchor="nw",
