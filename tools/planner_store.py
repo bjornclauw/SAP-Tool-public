@@ -22,9 +22,14 @@ from pathlib import Path
 from typing import Any
 
 from tools import planner_model as model
+from tools.planner_data import (
+    DEFAULT_GENERAL_STATUS_FLOW,
+    GENERAL_STATUS_FLOW_KEYS,
+)
 
 STORE_VERSION = model.SCHEMA_VERSION
 DEFAULT_GENERAL = ("WP-G",)
+DEFAULT_GENERAL_USTATUS = tuple(model.PLANNER_USTATUS)
 _REPLACE_RETRIES = 4
 
 
@@ -41,13 +46,26 @@ class LoadResult:
     problem: str = ""           # "", "legacy", "corrupt", "unreadable", "newer"
     backup: Path | None = None  # where a legacy/corrupt/newer file was kept
     technicians: dict[str, list[str]] = field(default_factory=dict)
+    general_ustatus: list[str] = field(default_factory=list)
+    general_status_flow: dict[str, str] = field(default_factory=dict)
+
+
+def _normalise_flow(raw: object) -> dict[str, str]:
+    flow = dict(DEFAULT_GENERAL_STATUS_FLOW)
+    if isinstance(raw, Mapping):
+        for key in GENERAL_STATUS_FLOW_KEYS:
+            if key in raw:
+                flow[key] = str(raw.get(key) or "")
+    return flow
 
 
 def _seed(seed_factory: Callable[[], Iterable[object]],
           problem: str = "", backup: Path | None = None) -> LoadResult:
     tasks = model.normalise_tasks(seed_factory())
     return LoadResult(tasks, list(DEFAULT_GENERAL), {}, "seed", problem,
-                      backup, model.roster_for_cards(tasks))
+                      backup, model.roster_for_cards(tasks),
+                      list(DEFAULT_GENERAL_USTATUS),
+                      _normalise_flow(None))
 
 
 def _move_aside(path: Path, label: str) -> Path | None:
@@ -109,25 +127,38 @@ def load_state(path: Path | str,
     general = data.get("general_workplaces")
     if not isinstance(general, list):
         general = list(DEFAULT_GENERAL)
+    general_statuses = data.get("general_ustatus")
+    if not isinstance(general_statuses, list):
+        general_statuses = list(DEFAULT_GENERAL_USTATUS)
+    general_status_flow = _normalise_flow(data.get("general_status_flow"))
     ui = data.get("ui")
     technicians = model.roster_for_cards(tasks, data.get("technicians"))
     return LoadResult(tasks, [str(team) for team in general],
                       ui if isinstance(ui, dict) else {}, "file", problem, backup,
-                      technicians)
+                      technicians,
+                      [str(value) for value in general_statuses],
+                      general_status_flow)
 
 
 def save_state(path: Path | str, tasks: Iterable[dict],
                general_workplaces: Iterable[str],
                ui: dict[str, Any] | None = None,
-               technicians: Mapping[str, Iterable[str]] | None = None) -> None:
+               technicians: Mapping[str, Iterable[str]] | None = None,
+               general_ustatus: Iterable[str] | None = None,
+               general_status_flow: Mapping[str, str] | None = None) -> None:
     """Atomically write the board. Raises ``OSError``/``ValueError`` on failure;
     the previous file is left intact in that case."""
     path = Path(path)
     task_list = list(tasks)
+    statuses = (DEFAULT_GENERAL_USTATUS if general_ustatus is None
+                else general_ustatus)
+    flow = _normalise_flow(general_status_flow)
     payload = {
         "version": STORE_VERSION,
         "saved_at": datetime.now().isoformat(timespec="seconds"),
         "general_workplaces": sorted(str(team) for team in general_workplaces),
+        "general_ustatus": sorted(str(value) for value in statuses),
+        "general_status_flow": flow,
         "ui": ui or {},
         "technicians": model.roster_for_cards(task_list, technicians),
         "tasks": model.serialise_tasks(task_list),

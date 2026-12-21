@@ -9,6 +9,7 @@ import tkinter.font as tkfont
 from tools import planner_model as model
 from ui import ui_styles
 from ui.planner_detail import (
+    card_order,
     tr,
 )
 
@@ -44,6 +45,9 @@ def card_colors(board, task, selected, rail=False, dragging=False,
 def state_badges(board, task, short=False):
     """Quiet state pills: (text, fill, text colour, dot colour)."""
     badges = []
+    if task.get("is_draft"):
+        badges.append((tr("planner.card.draft", "DRAFT"), P["accent_soft"],
+                       P["accent"], P["accent"]))
     if task.get("sap_conflict"):
         badges.append((
             tr("planner.card.sap_short", "SAP") if short
@@ -100,18 +104,20 @@ def attachment_pill(board, canvas, x, y, task):
                        fill=P["title"], font=("Segoe UI", 7, "bold"))
     return width + 4
 
-def rail_card(board, x1, y1, width, height, task):
+def rail_card(board, x1, y1, width, height, task, dragging=False):
     canvas = board._d_rail_canvas
-    selected = task["id"] in board._d_selection
-    outline, fill, thick = board._d_card_colors(task, selected, rail=True)
+    selected = task["id"] in board._d_selection and not dragging
+    outline, fill, thick = board._d_card_colors(
+        task, selected, rail=True, dragging=dragging, anchor=dragging)
     board._d_round_on(canvas, x1, y1, x1 + width, y1 + height, 8,
                      fill=fill, outline=outline, width=thick)
     canvas.create_rectangle(x1 + 1, y1 + 7, x1 + 5, y1 + height - 7,
                             fill=PRIORITY_BY_CODE.get(
                                 task["priority"], P["warn"]),
                             outline="")
-    order_w = board._d_font_bold.measure(task["order"]) + 8
-    canvas.create_text(x1 + 11, y1 + 6, text=task["order"], anchor="nw",
+    order_text = card_order(task)
+    order_w = board._d_font_bold.measure(order_text) + 8
+    canvas.create_text(x1 + 11, y1 + 6, text=order_text, anchor="nw",
                        fill=LIGHT_TEXT, font=("Segoe UI", 9, "bold"))
     badges = state_badges(board, task, short=True)
     badge_measure = board._d_font_tiny
@@ -145,6 +151,18 @@ def rail_card(board, x1, y1, width, height, task):
     board._d_attachment_pill(canvas, x1 + width - 34, y1 + 40, task)
     board._d_rail_hit((x1, y1, x1 + width, y1 + height,
                       "card", task["id"]))
+
+def rail_ghost_card(board, canvas, x1, y1, width, height, task):
+    """Muted placeholder left in the rail while the card is dragged to board."""
+    board._d_round_on(canvas, x1, y1, x1 + width, y1 + height, 8,
+                      fill=P["lane_alt"], outline=P["soft"], width=1,
+                      dash=(4, 3))
+    label = f"{card_order(task)}  (old)"
+    canvas.create_text(
+        x1 + width / 2, y1 + height / 2,
+        text=board._d_fit(label, board._d_font_title, width - 18),
+        anchor="center", fill=P["faint"], font=("Segoe UI", 8))
+
 
 def rail_redraw(board):
     canvas = getattr(board, "_d_rail_canvas", None)
@@ -213,11 +231,42 @@ def rail_redraw(board):
                                    "No cards in the\ngeneral backlog"),
                            anchor="center", fill=P["faint"],
                            justify="center", font=("Segoe UI", 9))
-    for index, task in enumerate(tasks):
+    drag = getattr(board, "_d_drag", None)
+    preview_id = getattr(board, "_d_rail_preview_id", None)
+    if not (isinstance(drag, dict) and drag.get("kind") == "rail"):
+        if preview_id is not None:
+            board._d_rail_preview_id = None
+            board._d_rail_preview_index = None
+            board._d_rail_preview_hidden = False
+        preview_id = None
+    display_tasks = board._d_rail_display_tasks()
+    preview_hidden = (bool(getattr(board, "_d_rail_preview_hidden", False))
+                      and preview_id is not None)
+    preview_current = next((i for i, task in enumerate(tasks)
+                            if task["id"] == preview_id), None)
+    if preview_current is not None and not preview_hidden:
+        target = getattr(board, "_d_rail_preview_index", preview_current)
+        if target is not None and int(target) != preview_current:
+            gap_index = preview_current + (
+                1 if int(target) < preview_current else 0)
+            line_y = (header_h + 6 + gap_index * slot
+                      - board._d_rail_offset - 3)
+            canvas.create_line(
+                6, line_y, width - 12, line_y, fill=P["accent"], width=3,
+                capstyle="round")
+    if preview_hidden and preview_id is not None:
+        entries = list(enumerate(tasks))
+    else:
+        entries = list(enumerate(display_tasks))
+    for index, task in entries:
         y1 = header_h + 6 + index * slot - board._d_rail_offset
         if y1 + card_h < header_h or y1 > height:
             continue
-        board._d_rail_card(6, y1, width - 18, card_h, task)
+        if preview_hidden and task["id"] == preview_id:
+            rail_ghost_card(board, canvas, 6, y1, width - 18, card_h, task)
+            continue
+        board._d_rail_card(6, y1, width - 18, card_h, task,
+                           dragging=task["id"] == preview_id)
     if board._d_rail_maxoff:
         first = board._d_rail_offset / board._d_rail_maxoff
         last = min(1.0, first + view / max(1, content_h))
@@ -258,7 +307,7 @@ def rail_draw_overlay(board, x_root, y_root, task):
         outline=P["accent"], width=2))
     board._d_rail_overlay.append(canvas.create_text(
         gx + 9, gy + 18,
-        text=board._d_truncate(task["order"] + "  " + task["title"],
+        text=board._d_truncate(card_order(task) + "  " + task["title"],
                               ghost_w - 18),
         anchor="w", fill=LIGHT_TEXT, font=("Segoe UI", 8)))
 
@@ -275,7 +324,7 @@ def board_ghost(board, x, y, task):
     board._d_ghost.append(board._d_round(
         x + 12, y + 10, x + 162, y + 44, 7, fill="#ffffff",
         outline=P["accent"], width=2))
-    label = task["order"] + "  " + task["title"]
+    label = card_order(task) + "  " + task["title"]
     if count > 1:
         label = f"{count} \u00d7  " + label
     board._d_ghost.append(board._d_canvas.create_text(
@@ -286,7 +335,7 @@ def lane_panel(board, team, y, h, items):
     canvas = board._d_canvas
     gutter = board._d_gutter()
     top = max(y, board.D_HEADER)
-    general = team in board._d_general
+    general = False
     canvas.create_rectangle(0, top, gutter, y + h,
                             fill=LIGHT_PANEL, outline="")
     canvas.create_rectangle(gutter, top, board._d_days_x(), y + h,
@@ -300,7 +349,7 @@ def lane_panel(board, team, y, h, items):
                 team=team) if general else team)
     title_font = tkfont.Font(family="Segoe UI", size=10, weight="bold")
     hours = board._d_lane_hours(items)
-    backlog = [t for t in items if t.get("start_date") is None]
+    backlog = [t for t in items if model.in_team_backlog(t)]
     folded_x = gutter + board._d_backlog_w() / 2
 
     if collapsed:
@@ -365,7 +414,7 @@ def collapsed_strip(board, items, y, h):
     _width, _height, day_w = board._d_geom()
     days = board._d_days()
     x_start = board._d_days_x() - board._d_xoffset
-    backlog = [t for t in items if t.get("start_date") is None]
+    backlog = [t for t in items if model.in_team_backlog(t)]
     if not board._d_backlog_folded:
         canvas.create_text(board._d_gutter() + 10, y + 18,
                            text=tr("planner.lane.unplanned",
@@ -377,6 +426,7 @@ def collapsed_strip(board, items, y, h):
         x = x_start + index * day_w
         covering = [t for t in items
                     if t.get("start_date") is not None
+                    and not model.in_team_backlog(t)
                     and t["start_date"] <= day <= t["stop_date"]]
         if not covering:
             continue
@@ -588,10 +638,10 @@ def day_x(board, x_start, day_w, minutes):
 
 def day_timeline_card(board, x1, y1, x2, y2, task, interval, *,
                       selected=False, dragging=False, conflict=False,
-                      ghost=False, show_tech=True, halo_color=None):
+                      ghost=False, show_tech=True, halo_color=None,
+                      view_left=None, view_right=None):
     """Compact hour-timeline card used by the production Day view."""
     canvas = board._d_canvas
-    w = x2 - x1
     col = PRIORITY_BY_CODE.get(task["priority"], P["warn"])
     if ghost:
         board._d_round(x1, y1, x2, y2, 6, fill=P["lane_alt"],
@@ -617,58 +667,89 @@ def day_timeline_card(board, x1, y1, x2, y2, task, interval, *,
     board._d_hit((x1, y1, x2, y2, "card", task["id"]))
     clipped_left = interval["clipped_left"]
     clipped_right = interval["clipped_right"]
+    comfort = board._d_density == "comfort"
+    order_font = (board._d_font_day_order_comfort if comfort
+                  else board._d_font_day_order_compact)
+    title_font = (board._d_font_day_title_comfort if comfort
+                  else board._d_font_day_title_compact)
+    body_font = (board._d_font_day_body_comfort if comfort
+                 else board._d_font_day_body_compact)
+    meta_font = (board._d_font_day_meta_comfort if comfort
+                 else board._d_font_day_meta_compact)
+    order_y = y1 + (6 if comfort else 5)
+    title_y = y1 + (26 if comfort else 22)
+    pill_w, pill_h = (30, 18) if comfort else (26, 15)
+    pill_top = y1 + (5 if comfort else 4)
+    off_left = view_left is not None and x1 < view_left
+    off_right = view_right is not None and x2 > view_right
+    visible_left = max(x1, view_left) if view_left is not None else x1
+    visible_right = min(x2, view_right) if view_right is not None else x2
+    visible_w = max(0.0, visible_right - visible_left)
+    pointer_left = clipped_left or off_left
+    left_anchor = visible_left if off_left else x1
     inner_left = x1 + (19 if clipped_left else 10)
-    if not clipped_left:
-        canvas.create_rectangle(x1 + 1, y1 + 7, x1 + 5, y2 - 7,
+    if pointer_left:
+        inner_left = max(inner_left, left_anchor + 19)
+    if view_left is not None:
+        inner_left = max(inner_left, view_left + (18 if pointer_left else 8))
+    stripe_x = max(x1 + 1, view_left + 1) if view_left is not None else x1 + 1
+    if x2 > stripe_x and visible_w > 8:
+        canvas.create_rectangle(stripe_x, y1 + 7, stripe_x + 4, y2 - 7,
                                 fill=col, outline="")
-    if w >= 42:
-        canvas.create_text(inner_left, y1 + 4, text=task["order"], anchor="nw",
-                           fill=LIGHT_TEXT, font=("Segoe UI", 8, "bold"))
+    if visible_w >= 42:
+        order_text = board._d_fit(card_order(task), order_font,
+                                  max(8, visible_right - inner_left - 6))
+        canvas.create_text(inner_left, order_y, text=order_text, anchor="nw",
+                           fill=LIGHT_TEXT, font=order_font)
         tags = []
         if clipped_left:
             tags.append(tr("planner.card.started_earlier", "started earlier"))
         if clipped_right:
             tags.append(tr("planner.card.continues", "continues"))
-        if tags and w >= 96:
+        if tags and visible_w >= 96:
             tag_text = "  \u00b7  ".join(tags)
-            tag_x = inner_left + board._d_font_order_compact.measure(task["order"]) + 8
-            pill_limit = (x2 - 38) if w >= 68 else (x2 - 6)
-            if tag_x + board._d_font_tiny.measure(tag_text) <= pill_limit:
-                canvas.create_text(tag_x, y1 + 7, text=tag_text, anchor="nw",
-                                   fill=LIGHT_MUTED, font=("Segoe UI", 6))
+            tag_x = inner_left + order_font.measure(order_text) + 8
+            pill_limit = ((visible_right - (pill_w + 12)) if visible_w >= 68
+                          else (visible_right - 6))
+            if tag_x + meta_font.measure(tag_text) <= pill_limit:
+                canvas.create_text(tag_x, order_y + 2, text=tag_text,
+                                   anchor="nw", fill=LIGHT_MUTED,
+                                   font=meta_font)
     else:
-        canvas.create_text(inner_left, y1 + 13,
-                           text=board._d_fit(task["order"],
-                                             board._d_font_order_compact,
-                                             x2 - inner_left - 4),
-                           anchor="nw", fill=LIGHT_TEXT,
-                           font=("Segoe UI", 8, "bold"))
-    if w >= 68:
-        pw, ph = 24, 13
-        px1 = x2 - 7 - pw
-        board._d_round(px1, y1 + 4, px1 + pw, y1 + 4 + ph, 4,
+        canvas.create_text(inner_left, order_y + 2,
+                           text=board._d_fit(card_order(task), order_font,
+                                             max(8, visible_right - inner_left - 4)),
+                           anchor="nw", fill=LIGHT_TEXT, font=order_font)
+    if visible_w >= 68:
+        px1 = min(x2 - 7 - pill_w, visible_right - 7 - pill_w)
+        px1 = max(px1, inner_left)
+        board._d_round(px1, pill_top, px1 + pill_w, pill_top + pill_h, 4,
                        fill=col, outline="")
-        canvas.create_text(px1 + pw / 2, y1 + 4 + ph / 2,
+        canvas.create_text(px1 + pill_w / 2, pill_top + pill_h / 2,
                            text=f"P{task['priority']}", anchor="center",
-                           fill="#ffffff", font=("Segoe UI", 6, "bold"))
-    if w >= 62:
-        title_w = max(12, x2 - inner_left - 12)
-        if w >= 68:
-            title_w = max(12, x2 - 7 - 27 - inner_left)
-        canvas.create_text(inner_left, y1 + 19,
-                           text=board._d_fit(task["title"],
-                                             board._d_font_title, title_w),
-                           anchor="nw", fill=P["title"], font=("Segoe UI", 7))
-    if w >= 54:
+                           fill="#ffffff", font=meta_font)
+    if visible_w >= 62:
+        title_right = min(x2, visible_right)
+        title_w = max(12, title_right - inner_left - 12)
+        if visible_w >= 68:
+            title_w = max(12, title_right - 7 - pill_w - 4 - inner_left)
+        canvas.create_text(inner_left, title_y,
+                           text=board._d_fit(task["title"], title_font, title_w),
+                           anchor="nw", fill=P["title"], font=title_font)
+    if visible_w >= 54:
         techs = list(task.get("techs") or [])
         label = (", ".join(techs)
                  or tr("planner.card.add_tech", "+ tech")) + " \u25be"
         dots = techs[:3]
-        dot_span = len(dots) * 7
-        chip_base = w - (21 if clipped_left else 14)
+        dot_step = 9 if comfort else 8
+        dot_r = 3.5 if comfort else 3.0
+        dot_span = len(dots) * dot_step
+        chip_base = visible_w - (21 if clipped_left else 14)
         max_chip = max(24, chip_base)
         if conflict:
             state_text = tr("planner.card.conflict", "conflict")
+        elif task.get("is_draft"):
+            state_text = tr("planner.card.draft_tag", "draft")
         else:
             state_text = {"staged": tr("planner.card.staged_tag", "staged"),
                           "sap": tr("planner.card.sap_short", "SAP"),
@@ -676,47 +757,70 @@ def day_timeline_card(board, x1, y1, x2, y2, task, interval, *,
                 "staged" if task.get("dirty") else
                 "sap" if task.get("sap_conflict") else
                 "new" if task.get("is_new") else "", "")
-        state_w = (board._d_font_tiny.measure(state_text) + 10
-                   if state_text and w >= 126 else 0)
+        state_w = (meta_font.measure(state_text) + 10
+                   if state_text and visible_w >= 126 else 0)
         if state_w:
             max_chip = max(24, chip_base - 8 - state_w)
-        text_room = max(8, max_chip - 16 - dot_span)
-        chip_text = board._d_fit(label, board._d_font_tiny, text_room)
-        chip_w = min(max_chip, board._d_font_tiny.measure(chip_text) + 17 + dot_span)
+        text_room = max(8, max_chip - 19 - dot_span)
+        chip_text = board._d_fit(label, body_font, text_room)
+        chip_w = min(max_chip, body_font.measure(chip_text) + 19 + dot_span)
         cx1 = x1 + (17 if clipped_left else 8)
-        cy1 = y2 - 15
-        cx2 = cx1 + chip_w
+        if view_left is not None:
+            cx1 = max(cx1, visible_left + (17 if clipped_left else 8))
+        chip_h = 20 if comfort else 18
+        cy1 = y2 - chip_h - 3
+        cx2 = min(visible_right - 4, cx1 + chip_w)
         cy2 = y2 - 3
         chip_mid = (cy1 + cy2) / 2
-        board._d_round(cx1, cy1, cx2, cy2, 4,
+        board._d_round(cx1, cy1, cx2, cy2, 5,
                        fill=P["conflict_soft"] if conflict else P["chip"],
                        outline=P["conflict"] if conflict else P["card_border"])
         for index, name in enumerate(dots):
-            dx = cx1 + 6 + index * 7
-            canvas.create_oval(dx - 2.5, chip_mid - 2.5, dx + 2.5, chip_mid + 2.5,
+            dx = cx1 + 7 + index * dot_step
+            canvas.create_oval(dx - dot_r, chip_mid - dot_r,
+                               dx + dot_r, chip_mid + dot_r,
                                fill=board._d_tech_color(name), outline="")
-        canvas.create_text(cx1 + 8 + dot_span, chip_mid, text=chip_text,
-                           anchor="w", fill=P["title"], font=("Segoe UI", 7))
+        canvas.create_text(cx1 + 9 + dot_span, chip_mid, text=chip_text,
+                           anchor="w", fill=P["title"], font=body_font)
         if show_tech and not dragging:
             board._d_hit((cx1, cy1, cx2, cy2, "tech", task["id"]))
         if state_text and state_w:
             state_col = (P["conflict"] if conflict else
+                         P["accent"] if task.get("is_draft") else
                          P["staged_text"] if task.get("dirty") else
                          P["conflict"] if task.get("sap_conflict") else
                          P["new"] if task.get("is_new") else P["muted"])
-            canvas.create_text(x2 - (18 if clipped_right else 7), chip_mid,
-                               text=state_text, anchor="e",
-                               fill=state_col, font=("Segoe UI", 6, "bold"))
-    if clipped_left:
-        canvas.create_polygon(x1 + 3, y1 + 8, x1 + 11, y1 + 3,
-                              x1 + 11, y1 + 13, fill=col, outline="")
-    if clipped_right:
-        canvas.create_polygon(x2 - 3, y2 - 8, x2 - 11, y2 - 13,
-                              x2 - 11, y2 - 3, fill=col, outline="")
+            canvas.create_text(visible_right - (18 if clipped_right else 7),
+                               chip_mid, text=state_text, anchor="e",
+                               fill=state_col, font=meta_font)
+    if clipped_left or off_left:
+        pointer_x = visible_left if off_left else x1
+        canvas.create_polygon(pointer_x + 3, y1 + 8, pointer_x + 11, y1 + 3,
+                              pointer_x + 11, y1 + 13, fill=col, outline="")
+    if clipped_right or off_right:
+        pointer_x = visible_right if off_right else x2
+        canvas.create_polygon(pointer_x - 3, y2 - 8, pointer_x - 11, y2 - 13,
+                              pointer_x - 11, y2 - 3, fill=col, outline="")
     if interval["can_start"]:
         board._d_hit((x1, y1, x1 + 7, y2, "resize-l", task["id"]))
     if interval["can_stop"]:
         board._d_hit((x2 - 7, y1, x2, y2, "resize-r", task["id"]))
+
+
+def drag_bubble(board, canvas, label, x, top, width, height, conflict=False):
+    """Floating time/date pill shown above a dragged card or pointer."""
+    if not label:
+        return
+    bub_w = board._d_font_tiny.measure(label) + 16
+    bx = max(board._d_days_x() + 4,
+             min(width - bub_w - 4, x - bub_w / 2))
+    by = max(board.D_HEADER + 4, min(height - 22, top))
+    bubble_col = P["conflict"] if conflict else P["accent"]
+    board._d_round(bx, by, bx + bub_w, by + 18, 6,
+                   fill=bubble_col, outline="")
+    canvas.create_text(bx + bub_w / 2, by + 9, text=label,
+                       anchor="center", fill="#ffffff",
+                       font=("Segoe UI", 7, "bold"))
 
 
 def redraw(board):
@@ -741,6 +845,17 @@ def redraw(board):
     gutter = board._d_gutter()
     content_w = board._d_days_x() + day_w * len(days)
     board._d_maxxoff = max(0, int(content_w - width))
+    if (board._d_mode == "day" and not getattr(board, "_d_day_view_set", True)
+            and width > board._d_days_x() + 80):
+        board._d_xoffset = board._d_day_offset_for(width, day_w)
+        board._d_day_view_set = True
+        board._d_day_last_day_w = day_w
+    elif board._d_mode == "day":
+        last_day_w = getattr(board, "_d_day_last_day_w", 0.0) or 0.0
+        if last_day_w > 1.0 and abs(last_day_w - day_w) > 0.5:
+            fraction = board._d_xoffset / last_day_w
+            board._d_xoffset = int(round(fraction * day_w))
+        board._d_day_last_day_w = day_w
     board._d_xoffset = max(0, min(board._d_xoffset, board._d_maxxoff))
     x_start = board._d_days_x() - board._d_xoffset
 
@@ -769,7 +884,7 @@ def redraw(board):
     for index, (team, y, h) in enumerate(spans):
         if y + h < board.D_HEADER or y > height:
             continue
-        general = team in board._d_general
+        general = False
         fill = (P["rail_lane"] if general else
                 (P["panel"] if index % 2 == 0 else P["lane_alt"]))
         canvas.create_rectangle(gutter, max(y, board.D_HEADER),
@@ -810,7 +925,7 @@ def redraw(board):
                                width=1, dash=(4, 3))
                 canvas.create_text(
                     gx + (day_w - 8) / 2, gy + planned_card_h / 2,
-                    text=f"{gtask['order']}  {glabel}",
+                    text=f"{card_order(gtask)}  {glabel}",
                     anchor="center", fill=P["faint"], font=("Segoe UI", 7))
             if (info.get("kind") in ("move", "move-team", "reorder")
                     and board._d_mode == "week"):
@@ -835,14 +950,15 @@ def redraw(board):
                                            capstyle="round")
 
         for task, row, col in placed:
-            if task.get("start_date") is None or col is None:
+            if col is None:
                 continue
             if day_mode:
                 interval = board._d_day_interval(task)
                 if interval is None:
                     continue
                 x1 = day_x(board, x_start, day_w, interval["start_min"])
-                x2 = max(x1 + 44, day_x(board, x_start, day_w, interval["stop_min"]))
+                x2 = max(x1 + board.D_DAY_MIN_CARD_W,
+                         day_x(board, x_start, day_w, interval["stop_min"]))
                 y1 = y + pad + row * board._d_day_row_h()
                 y2 = y1 + board._d_day_card_h()
                 if day_drag is not None and day_drag["task_id"] == task["id"]:
@@ -857,7 +973,8 @@ def redraw(board):
                     selected=task["id"] in board._d_selection,
                     conflict=(task["id"] in day_conflicts
                               or task["id"] in drag_conflict_ids),
-                    halo_color=halo)
+                    halo_color=halo, view_left=board._d_days_x() + 2,
+                    view_right=width - 2)
                 continue
             x1 = x_start + col * day_w + 4
             card_w = day_w - 8
@@ -870,8 +987,14 @@ def redraw(board):
                       and task.get("start_date") != task.get("stop_date")
                       and board._d_mode == "week")
             span = model.view_span(task, days)
-            board._d_card(x1, y + pad + row * planned_row_h, card_w, task,
-                          span, day=day, dragging=dragging, anchor=anchor)
+            board._d_card(
+                x1, y + pad + row * planned_row_h, card_w, task, span,
+                day=day, dragging=dragging, anchor=anchor,
+                clip_left=bool(span and span.clipped_left
+                               and col == span.first),
+                clip_right=bool(span and span.clipped_right
+                                and col == span.last),
+            )
 
         if day_mode and day_drag is not None:
             source = next((entry for entry in placed
@@ -882,7 +1005,8 @@ def redraw(board):
                 row = source[1]
                 start_min, stop_min = day_drag["preview"]
                 ox1 = day_x(board, x_start, day_w, start_min)
-                ox2 = max(ox1 + 44, day_x(board, x_start, day_w, stop_min))
+                ox2 = max(ox1 + board.D_DAY_MIN_CARD_W,
+                          day_x(board, x_start, day_w, stop_min))
                 oy1 = y + pad + row * board._d_day_row_h()
                 oy2 = oy1 + board._d_day_card_h()
                 interval = dict(board._d_day_interval(task) or {})
@@ -896,23 +1020,17 @@ def redraw(board):
                         else None)
                 day_timeline_card(board, ox1, oy1, ox2, oy2, task, interval,
                                   dragging=True, conflict=conflict,
-                                  show_tech=False, halo_color=halo)
+                                  show_tech=False, halo_color=halo,
+                                  view_left=board._d_days_x() + 2,
+                                  view_right=width - 2)
                 label = day_drag.get("label") or (
                     f"{model.minutes_time(start_min)}\u2013"
                     f"{model.minutes_time(stop_min)}")
                 if conflict:
                     label += "  " + tr("planner.card.conflict", "conflict")
-                bub_w = board._d_font_tiny.measure(label) + 16
-                bx = max(board._d_days_x() + 4,
-                         min(width - bub_w - 4,
-                             day_drag.get("bubble_x", ox1) - bub_w / 2))
-                by = max(board.D_HEADER + 4, oy1 - 20)
-                bubble_col = P["conflict"] if conflict else P["accent"]
-                board._d_round(bx, by, bx + bub_w, by + 18, 6,
-                               fill=bubble_col, outline="")
-                canvas.create_text(bx + bub_w / 2, by + 9, text=label,
-                                   anchor="center", fill="#ffffff",
-                                   font=("Segoe UI", 7, "bold"))
+                drag_bubble(board, canvas, label,
+                            day_drag.get("bubble_x", ox1), oy1 - 20,
+                            width, height, conflict=conflict)
 
         for bucket, hidden_tasks in hidden.items():
             if bucket == "backlog" or bucket not in days:
@@ -930,7 +1048,7 @@ def redraw(board):
             continue
 
         for task, row, col in placed:
-            if col is not None or task.get("start_date") is not None:
+            if col is not None:
                 continue
             dragging = bool(info and info.get("task_id") == task["id"])
             board._d_card(gutter + 7, y + pad + row * backlog_row_h,
@@ -953,21 +1071,26 @@ def redraw(board):
         if x + day_w < board._d_days_x() or x > width:
             continue
         if day_mode:
-            canvas.create_text(x + 10, 7, text=board._d_day_text(day),
+            canvas.create_text(board._d_days_x() + 10, 6,
+                               text=board._d_day_text(day),
                                anchor="nw",
-                               fill=P["accent"] if day == board._today else LIGHT_TEXT,
-                               font=("Segoe UI", 10, "bold"))
+                               fill=(P["accent"] if day == board._today else
+                                     (P["weekend"] if day.weekday() >= 5
+                                      else LIGHT_TEXT)),
+                               font=("Segoe UI", 11, "bold"))
             start_min, end_min = board._d_day_range
             for hour in range(start_min // 60, end_min // 60 + 1):
-                hx = day_x(board, x, day_w, hour * 60)
-                if hx > x + day_w - 16:
+                hx = day_x(board, x_start, day_w, hour * 60)
+                if (hx < board._d_days_x() - 8
+                        or hx > width - 4):
                     continue
-                canvas.create_text(hx + 3, 30, text=f"{hour:02d}:00",
+                canvas.create_text(hx + 3, 29, text=f"{hour:02d}:00",
                                    anchor="nw", fill=LIGHT_MUTED,
-                                   font=("Segoe UI", 8, "bold"))
+                                   font=("Segoe UI", 9, "bold"))
             continue
         count = sum(1 for t in visible
                     if t.get("start_date") is not None
+                    and not model.in_team_backlog(t)
                     and t["start_date"] <= day <= t["stop_date"])
         is_today = day == board._today
         suffix = (tr("planner.header.single", " \u00b7 single day")
@@ -978,7 +1101,9 @@ def redraw(board):
                                     outline="")
         canvas.create_text(x + 10, 11, text=board._d_day_text(day) + suffix,
                            anchor="nw",
-                           fill=P["accent"] if is_today else LIGHT_TEXT,
+                           fill=(P["accent"] if is_today else
+                                 (P["weekend"] if day.weekday() >= 5
+                                  else LIGHT_TEXT)),
                            font=("Segoe UI", 10, "bold"))
         canvas.create_text(x + 10, 30,
                            text=tr("planner.header.cards", "{count} cards",
@@ -994,7 +1119,7 @@ def redraw(board):
     canvas.create_text(12, 30, text=tr("planner.header.collapse",
                                        "click to collapse"),
                        anchor="nw", fill=P["faint"], font=("Segoe UI", 8))
-    backlog_count = sum(1 for t in visible if t.get("start_date") is None)
+    backlog_count = sum(1 for t in visible if model.in_team_backlog(t))
     if board._d_backlog_folded:
         cx = gutter + board._d_backlog_w() / 2
         canvas.create_text(cx, 18, text="\u25b8", anchor="center",
@@ -1023,9 +1148,35 @@ def redraw(board):
             text=tr("planner.board.no_match", "No cards match the filters"),
             fill=P["faint"], font=("Segoe UI", 10))
 
+    if not day_mode and info and board._d_preview_tasks:
+        preview_task = next((t for t in board._d_preview_tasks
+                             if t["id"] == info.get("task_id")), None)
+        drag = getattr(board, "_d_drag", None)
+        if (preview_task is not None and drag is not None
+                and drag.get("kind") != "rail"
+                and preview_task.get("start_date") is not None):
+            start, stop = preview_task.get("start_date"), preview_task.get("stop_date")
+            old_start, old_stop = info.get("old_start"), info.get("old_stop")
+            if (start, stop) == (old_start, old_stop):
+                # Vertical/team/reorder drags keep the dates; no date badge.
+                start = stop = None
+            if start is not None:
+                if stop is None or stop == start:
+                    label = board._d_day_text(start)
+                else:
+                    label = (f"{board._d_day_text(start)} \u2192 "
+                             f"{board._d_day_text(stop)}")
+                drag_bubble(
+                    board, canvas, label,
+                    drag.get("last_x", drag.get("x", width / 2)),
+                    drag.get("last_y", board.D_HEADER + 26) - 26,
+                    width, height,
+                )
+
     if board._d_maxoff:
-        first = board._d_offset / board._d_maxoff
-        last = min(1.0, first + view / max(1, content_h))
+        extent_h = max(1, content_h)
+        first = board._d_offset / extent_h
+        last = min(1.0, (board._d_offset + view) / extent_h)
     else:
         first, last = 0.0, 1.0
     try:
@@ -1033,8 +1184,9 @@ def redraw(board):
     except Exception:
         pass
     if board._d_maxxoff:
-        first_x = board._d_xoffset / board._d_maxxoff
-        last_x = min(1.0, first_x + width / max(1.0, content_w))
+        extent_w = max(1.0, content_w)
+        first_x = board._d_xoffset / extent_w
+        last_x = min(1.0, (board._d_xoffset + width) / extent_w)
     else:
         first_x, last_x = 0.0, 1.0
     try:
@@ -1043,16 +1195,18 @@ def redraw(board):
         pass
 
 def card(board, x1, y1, card_w, task, span=None, day=None,
-         dragging=False, anchor=False):
-    if board._d_mode == "day" and task.get("start_date") is not None:
+         dragging=False, anchor=False, clip_left=None, clip_right=None):
+    if (board._d_mode == "day" and task.get("start_date") is not None
+            and not model.in_team_backlog(task)):
         return day_card(board, x1, y1, card_w, task, span, dragging=dragging,
                         anchor=anchor)
     return week_card(board, x1, y1, card_w, task, span, day=day,
-                     dragging=dragging, anchor=anchor)
+                     dragging=dragging, anchor=anchor,
+                     clip_left=clip_left, clip_right=clip_right)
 
 
 def week_card(board, x1, y1, card_w, task, span=None, day=None,
-              dragging=False, anchor=False):
+              dragging=False, anchor=False, clip_left=None, clip_right=None):
     canvas = board._d_canvas
     height = board._d_card_h(task)
     tall = height > board.D_CARD_H
@@ -1081,7 +1235,7 @@ def week_card(board, x1, y1, card_w, task, span=None, day=None,
 
     order_y = y1 + (4 if tall else 2)
     canvas.create_text(
-        x1 + 11, order_y, text=task["order"], anchor="nw",
+        x1 + 11, order_y, text=card_order(task), anchor="nw",
         fill=LIGHT_TEXT, font=("Segoe UI", 10 if tall else 8, "bold"))
     floc_y = order_y + (17 if tall else 13)
     floc = board._d_floc(task)
@@ -1154,14 +1308,26 @@ def week_card(board, x1, y1, card_w, task, span=None, day=None,
         canvas.create_rectangle(x1 + card_w - 3, y1 + 8, x1 + card_w - 1,
                                 y1 + height - 8, fill=P["accent"], outline="")
     if span is not None:
-        if span.clipped_left:
-            canvas.create_polygon(x1 + 8, cy - 4, x1 + 8, cy + 4,
-                                  x1 + 3, cy, fill=P["soft"], outline="")
-        if span.clipped_right:
-            canvas.create_polygon(x1 + card_w - 8, cy - 4,
-                                  x1 + card_w - 8, cy + 4,
-                                  x1 + card_w - 3, cy,
-                                  fill=P["soft"], outline="")
+        marker_left = (span.clipped_left if clip_left is None
+                       else bool(clip_left))
+        marker_right = (span.clipped_right if clip_right is None
+                        else bool(clip_right))
+        marker_mid = y1 + height / 2
+        marker_fill = P["title"]
+        if marker_left:
+            canvas.create_polygon(
+                x1 + 3, marker_mid, x1 + 10, marker_mid - 6,
+                x1 + 10, marker_mid + 6,
+                fill=marker_fill, outline="",
+                tags=("clip-marker", f"clip-left-{task['id']}"),
+            )
+        if marker_right:
+            canvas.create_polygon(
+                x1 + card_w - 3, marker_mid, x1 + card_w - 10,
+                marker_mid - 6, x1 + card_w - 10, marker_mid + 6,
+                fill=marker_fill, outline="",
+                tags=("clip-marker", f"clip-right-{task['id']}"),
+            )
     board._d_hit((x1, y1, x1 + card_w, y1 + height, "card", task["id"]))
     if (span is not None and board._d_mode == "week" and day is not None
             and task.get("start_date") is not None):
@@ -1177,7 +1343,7 @@ def week_card(board, x1, y1, card_w, task, span=None, day=None,
 def day_card(board, x1, y1, card_w, task, span=None,
              dragging=False, anchor=False):
     canvas = board._d_canvas
-    height = board.D_DAY_CARD_H
+    height = board._d_day_card_h()
     selected = task["id"] in board._d_selection and not dragging
     outline, fill, thick = board._d_card_colors(
         task, selected, dragging=dragging, anchor=anchor)
@@ -1195,7 +1361,7 @@ def day_card(board, x1, y1, card_w, task, span=None,
     x_text = tx1 + thumb_w + 14
     right = x1 + card_w - 14
 
-    canvas.create_text(x_text, y1 + 10, text=task["order"], anchor="nw",
+    canvas.create_text(x_text, y1 + 10, text=card_order(task), anchor="nw",
                        fill=LIGHT_TEXT, font=("Segoe UI", 12, "bold"))
     pill_w, pill_h = 34, 22
     p_top = y1 + 10

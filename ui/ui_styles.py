@@ -122,6 +122,7 @@ PLANNER_COLORS: dict[str, str] = {
     "accent": "#2f6fd0",
     "accent_hover": "#255cb0",
     "accent_soft": "#eef4ff",
+    "accent_ink": "#ffffff",
     # staged = amber, SAP changed = red, new = green
     "staged": "#d99b2b",
     "staged_fill": "#fffdf5",
@@ -130,6 +131,10 @@ PLANNER_COLORS: dict[str, str] = {
     "conflict": "#d13438",
     "conflict_fill": "#fff7f7",
     "conflict_soft": "#fde7e7",
+    # weekend markers (schedule strip + board headers)
+    "weekend": "#d13438",
+    "weekend_soft": "#fff7f7",
+    "weekend_on_accent": "#ffd9d7",
     "new": "#1f9d6b",
     "new_fill": "#f2fbf6",
     "new_soft": "#e4f6ed",

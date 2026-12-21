@@ -13,10 +13,11 @@ A card is a plain ``dict`` (the board has always used dicts):
         known       {attr: value} -- the values the card was loaded with / last
                     sent. ``dirty`` is derived: any editable value != known.
     board-only:
-        techs rank rail_rank day_ranks attachments is_new
+        techs rank rail_rank day_ranks team_backlog attachments is_new
         day_ranks maps ISO date -> per-day board order position for a
         multi-day card's segment in that day's team column; scalar rank stays
-        for backlog/legacy use and is never staged to SAP.
+        for backlog/legacy use and is never staged to SAP. team_backlog parks
+        a card in its team's backlog column while keeping its SAP dates.
     SAP-change flag (set by a reload, shown only):
         sap_conflict sap_field sap_was sap_value
 
@@ -35,7 +36,7 @@ from typing import Any
 
 from tools.planner_data import PLANNER_TEAMS, PLANNER_USTATUS
 
-SCHEMA_VERSION = 3
+SCHEMA_VERSION = 4
 
 # --- SAP date/time mapping ---------------------------------------------------
 # Planned start/stop are two date + time pairs on the IW32 header:
@@ -51,6 +52,7 @@ MIN_DURATION_MIN = 30
 
 MIN_YEAR = 2000
 MAX_YEAR = 2100
+CALENDAR_DAYS = 7
 WORKDAYS = 5
 PRIORITIES = ("1", "2", "3", "4", "5", "6", "7", "8")
 FALLBACK_PRIOR = PRIORITIES
@@ -189,6 +191,11 @@ def workweek_start(day: date) -> date:
 
 def week_dates(monday: date) -> list[date]:
     return [monday + timedelta(days=n) for n in range(WORKDAYS)]
+
+
+def calendar_week_dates(monday: date) -> list[date]:
+    """All seven calendar days Mon-Sun for the board's full week view."""
+    return [monday + timedelta(days=n) for n in range(CALENDAR_DAYS)]
 
 
 def is_workday(day: date) -> bool:
@@ -594,6 +601,25 @@ def unplan(card: dict) -> None:
     refresh_state(card)
 
 
+def in_team_backlog(card: Mapping[str, Any]) -> bool:
+    """True while a card is parked in its team's backlog column."""
+    return bool(card.get("team_backlog")) or card.get("start_date") is None
+
+
+def restore_original_plan(card: dict) -> bool:
+    """Restore the known-good SAP dates/times after temporary planning."""
+    known = card.get("known") or {}
+    changed = False
+    for attr in ("start_date", "start_time", "stop_date", "stop_time"):
+        if attr in known and card.get(attr) != known[attr]:
+            card[attr] = known[attr]
+            changed = True
+    if changed:
+        card["day_ranks"] = {}
+        refresh_state(card)
+    return changed
+
+
 def normalise_day_ranks(raw: object, start: date | None,
                         stop: date | None, fallback: int) -> dict[str, int]:
     """Board-only per-day rank map, keyed by ISO date, filled for the span."""
@@ -659,6 +685,11 @@ def is_dirty(card: Mapping[str, Any]) -> bool:
     return bool(changes(card))
 
 
+def needs_send(card: Mapping[str, Any]) -> bool:
+    """A draft gets created on Send; a dirty card gets its fields written."""
+    return bool(card.get("is_draft") or card.get("dirty"))
+
+
 def refresh_state(card: dict) -> bool:
     """Recompute ``dirty``; it clears when every value is back to known-good."""
     card["dirty"] = is_dirty(card)
@@ -686,6 +717,158 @@ def accept_as_known(card: dict) -> None:
     """Make the board values the known-good ones (for the future Send step)."""
     card["known"] = snapshot(card)
     refresh_state(card)
+
+
+def clone_draft(source: Mapping[str, Any], new_id: int) -> dict[str, Any]:
+    """A local unsent copy of ``source``; Send will create a new SAP order.
+
+    Copies the editable card values and the board-only technicians/ranks.
+    Attachments are not copied because they belong to the source SAP order.
+    """
+    start = coerce_date(source.get("start_date"))
+    stop = coerce_date(source.get("stop_date"))
+    if start is not None and stop is not None and stop < start:
+        stop = start
+    card: dict[str, Any] = {
+        "id": int(new_id),
+        "order": "",
+        "is_draft": True,
+        "source_order": str(source.get("order") or source.get("source_order") or ""),
+        "title": _norm_text("title", source.get("title")) or "Draft",
+        "ltext": _norm_text("ltext", source.get("ltext")),
+        "team": str(source.get("team") or PLANNER_TEAMS[0]),
+        "priority": normalise_priority(source.get("priority") or "2"),
+        "ustatus": str(source.get("ustatus") or PLANNER_USTATUS[0]),
+        "rev": _norm_text("rev", source.get("rev")),
+        "floc": _norm_text("floc", source.get("floc")),
+        "start_date": start,
+        "stop_date": stop,
+        "start_time": normalise_time(source.get("start_time"), DAY_START_TIME),
+        "stop_time": normalise_time(source.get("stop_time"), DAY_END_TIME),
+        "techs": _clean_tech_names(source.get("techs")),
+        "rank": _int(source.get("rank", 0), 0),
+        "day_ranks": {},
+        "rail_rank": _int(source.get("rail_rank", source.get("rank", 0)), 0),
+        "is_new": False,
+        "sap_conflict": False,
+        "sap_field": "",
+        "sap_was": "",
+        "sap_value": "",
+        "attachments": [],
+    }
+    card["known"] = snapshot(card)
+    refresh_state(card)
+    return card
+
+
+# --- reload merge ------------------------------------------------------------
+
+# LTEXT is not part of the IW38 export yet, so a reload cannot compare it.
+RELOAD_ATTRS: tuple[str, ...] = tuple(
+    attr for attr in EDITABLE_ATTRS if attr != "ltext")
+
+
+@dataclass
+class ReloadResult:
+    """Cards after merging a fresh SAP load, plus what changed in the merge."""
+
+    cards: list[dict]
+    added: list[str] = field(default_factory=list)
+    conflicts: list[str] = field(default_factory=list)
+    missing: list[str] = field(default_factory=list)
+
+
+def reload_differences(card: Mapping[str, Any],
+                       loaded: Mapping[str, Any],
+                       attrs: Sequence[str] = RELOAD_ATTRS) -> list[Change]:
+    """Fields where fresh SAP data differs from the card's known-good values."""
+    known = card.get("known") or {}
+    out = []
+    for attr in attrs:
+        if attr not in known or attr not in loaded:
+            continue
+        if not _same(attr, loaded.get(attr), known.get(attr)):
+            out.append(Change(attr, known.get(attr), loaded.get(attr)))
+    return out
+
+
+def _set_sap_conflict(card: dict, diffs: list[Change], attrs: Sequence[str]) -> bool:
+    """Record the first SAP difference, or clear an obsolete conflict flag."""
+    if diffs:
+        first = diffs[0]
+        spec = FIELD_BY_ATTR.get(first.attr)
+        card["sap_conflict"] = True
+        card["sap_field"] = spec.key if spec else first.attr
+        card["sap_was"] = display_value(first.attr, first.was)
+        card["sap_value"] = display_value(first.attr, first.now)
+        return True
+    if card.get("sap_conflict"):
+        previous_attr = next(
+            (attr for attr, spec in FIELD_BY_ATTR.items()
+             if spec.key == card.get("sap_field")), None)
+        if previous_attr is not None and previous_attr not in attrs:
+            return True
+    card["sap_conflict"] = False
+    card["sap_field"] = card["sap_was"] = card["sap_value"] = ""
+    return False
+
+
+def merge_reload(existing: Iterable[dict],
+                 loaded: Iterable[Mapping[str, Any]],
+                 attrs: Sequence[str] = RELOAD_ATTRS) -> ReloadResult:
+    """Merge a fresh IW38 load into the board by order number.
+
+    Existing cards keep their board values, layout, technicians and staged
+    state; a differing SAP value only sets the visible SAP-changed flag (the
+    board wins on Send). New orders are appended and marked ``is_new``. Cards
+    whose order is absent from the fresh load are never deleted.
+    """
+    existing_cards = list(existing)
+    by_order = {str(card.get("order") or "").strip(): card
+                for card in existing_cards
+                if not card.get("is_draft")
+                and str(card.get("order") or "").strip()}
+    next_rank = max((_int(card.get("rank", 0), 0)
+                     for card in existing_cards), default=-1) + 1
+    next_rail = max((_int(card.get("rail_rank", card.get("rank", 0)), 0)
+                     for card in existing_cards), default=-1) + 1
+    cards = list(existing_cards)
+    added: list[str] = []
+    conflicts: list[str] = []
+    seen_loaded: set[str] = set()
+
+    for raw in loaded or []:
+        if not isinstance(raw, Mapping):
+            continue
+        order = str(raw.get("order") or "").strip()
+        if not order or order in seen_loaded:
+            continue
+        seen_loaded.add(order)
+        card = by_order.get(order)
+        if card is not None:
+            diffs = reload_differences(card, raw, attrs)
+            if _set_sap_conflict(card, diffs, attrs):
+                conflicts.append(order)
+            continue
+        new_card = dict(raw)
+        new_card["is_new"] = True
+        new_card["sap_conflict"] = False
+        new_card["sap_field"] = new_card["sap_was"] = new_card["sap_value"] = ""
+        new_card["rank"] = next_rank
+        new_card["rail_rank"] = next_rail
+        new_card["day_ranks"] = normalise_day_ranks(
+            {}, new_card.get("start_date"), new_card.get("stop_date"),
+            next_rank)
+        next_rank += 1
+        next_rail += 1
+        cards.append(new_card)
+        by_order[order] = new_card
+        added.append(order)
+
+    missing = [str(card.get("order") or "").strip() for card in existing_cards
+               if not card.get("is_draft")
+               and str(card.get("order") or "").strip() not in seen_loaded]
+    return ReloadResult(cards, added, conflicts, missing)
 
 
 def display_value(attr: str, value: object) -> str:
@@ -971,9 +1154,13 @@ def normalise_tasks(tasks: Iterable[object] | None,
             continue
         order = str(raw.get("order") or "").strip()
         title = _norm_text("title", raw.get("title"))
+        is_draft = bool(raw.get("is_draft"))
         if not order and not title:
             continue
-        order = order or title
+        if is_draft:
+            title = title or order or "Draft"
+        else:
+            order = order or title
 
         task_id = _int(raw.get("id") or 0, 0)
         if task_id <= 0 or task_id in used_ids:
@@ -1019,7 +1206,10 @@ def normalise_tasks(tasks: Iterable[object] | None,
             "rank": rank,
             "day_ranks": normalise_day_ranks(raw.get("day_ranks"), start, stop, rank),
             "rail_rank": _int(raw.get("rail_rank", rank), rank),
+            "team_backlog": bool(raw.get("team_backlog")),
             "is_new": bool(raw.get("is_new")),
+            "is_draft": is_draft,
+            "source_order": str(raw.get("source_order") or ""),
             "sap_conflict": bool(raw.get("sap_conflict")),
             "sap_field": str(raw.get("sap_field") or ""),
             "sap_was": str(raw.get("sap_was") or ""),
@@ -1076,7 +1266,7 @@ def serialise_tasks(cards: Iterable[Mapping[str, Any]]) -> list[dict[str, Any]]:
 
 # --- filters -----------------------------------------------------------------
 
-STATE_FILTERS = ("staged", "sap_changed", "new")
+STATE_FILTERS = ("staged", "sap_changed", "new", "draft")
 
 
 @dataclass
@@ -1100,9 +1290,10 @@ class Filters:
 
 
 def search_haystack(card: Mapping[str, Any]) -> str:
-    parts = [card.get("order"), card.get("title"), card.get("ltext"),
-             card.get("floc"), card.get("team"), card.get("rev"),
-             card.get("ustatus"), " ".join(card.get("techs") or [])]
+    parts = [card.get("order"), card.get("source_order"), card.get("title"),
+             card.get("ltext"), card.get("floc"), card.get("team"),
+             card.get("rev"), card.get("ustatus"),
+             " ".join(card.get("techs") or [])]
     return " ".join(str(part) for part in parts if part).lower()
 
 
@@ -1123,7 +1314,8 @@ def matches(card: Mapping[str, Any], filters: Filters,
     if filters.state and "state" not in skip:
         flag = {"staged": bool(card.get("dirty")),
                 "sap_changed": bool(card.get("sap_conflict")),
-                "new": bool(card.get("is_new"))}.get(filters.state, True)
+                "new": bool(card.get("is_new")),
+                "draft": bool(card.get("is_draft"))}.get(filters.state, True)
         if not flag:
             return False
     if filters.text.strip() and "text" not in skip:
@@ -1146,10 +1338,13 @@ class ViewSpan:
 
 
 def view_range(days: Sequence[date]) -> tuple[date, date]:
-    """Dates a view covers; a week view includes its weekends, so a card that
-    runs Fri-Sat is not "clipped" by the Mon-Fri columns."""
+    """Dates used for off-view classification.
+
+    A classic Mon-Fri week still treats its missing weekends as part of the
+    week; a calendar week that already includes Sat/Sun uses its real edges.
+    """
     low, high = days[0], days[-1]
-    if len(days) > 1:
+    if len(days) > 1 and all(day.weekday() < WORKDAYS for day in days):
         if low.weekday() == 0:
             low -= timedelta(days=2)
         if high.weekday() == 4:
@@ -1164,13 +1359,14 @@ def view_span(card: Mapping[str, Any], days: Sequence[date]) -> ViewSpan | None:
     covered = [index for index, day in enumerate(days) if start <= day <= stop]
     if not covered:
         return None
-    low, high = view_range(days)
-    return ViewSpan(covered[0], covered[-1], start < low, stop > high)
+    # Continuation markers follow the visible columns, not the hidden weekend:
+    # a card ending Saturday after a Mon-Fri board still continues to the right.
+    return ViewSpan(covered[0], covered[-1], start < days[0], stop > days[-1])
 
 
 def offview_reason(card: Mapping[str, Any], days: Sequence[date]) -> str:
-    """Why a planned card is not in the columns: ``earlier``, ``later`` or
-    ``weekend``; ``""`` when it is shown (or unplanned)."""
+    """Why a planned card is not in the columns: ``earlier``, ``later``,
+    ``weekend`` or ``hidden``; ``""`` when it is shown (or unplanned)."""
     start, stop = card.get("start_date"), card.get("stop_date")
     if start is None or stop is None or view_span(card, days) is not None:
         return ""
@@ -1179,15 +1375,14 @@ def offview_reason(card: Mapping[str, Any], days: Sequence[date]) -> str:
         return "earlier"
     if start > high:
         return "later"
-    return "weekend"
+    if start.weekday() >= WORKDAYS:
+        return "weekend"
+    return "hidden"
 
 
 def card_week(card: Mapping[str, Any]) -> date | None:
-    """Monday of the week to show to reveal the card (first workday it spans)."""
-    start, stop = card.get("start_date"), card.get("stop_date")
-    if start is None or stop is None:
+    """Monday of the week to show to reveal the card."""
+    start = card.get("start_date")
+    if start is None:
         return None
-    day = start
-    while day <= stop and not is_workday(day):
-        day += timedelta(days=1)
-    return workweek_start(day if day <= stop else start)
+    return monday_of(start)

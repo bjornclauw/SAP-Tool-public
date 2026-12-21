@@ -20,6 +20,7 @@ from tools.planner_data import PLANNER_TEAMS, PLANNER_USTATUS
 from ui import ui_styles
 from ui.custom_widgets import BaseToolWindow
 from ui.export_notice import ExportNotice, ExportNoticeBar, column_notice
+from ui.monitor import work_area_of
 
 SAVE_DELAY_MS = 600
 
@@ -126,13 +127,19 @@ class PlannerWindow(BaseToolWindow):
             titlebar_color=ui_styles.TOOL_COLORS.get("planner", ui_styles.SUPPORT_COLOR),
         )
         self.title(i18n.t("tool.planner.short", "Planner"))
-        self.geometry("1500x860")
-        self.minsize(1180, 720)
+        _, _, work_w, work_h = work_area_of(parent)
+        width = min(1500, max(900, int(work_w) - 40))
+        height = min(860, max(540, int(work_h) - 40))
+        width = min(width, max(640, int(work_w)))
+        height = min(height, max(480, int(work_h)))
+        self.geometry(f"{width}x{height}")
+        self.minsize(min(900, width), min(540, height))
         self._dependency_error = False
         self._store_path: Path | None = None
         self._save_job = None
         self._save_failed = False
         self._sap_loading = False
+        self._seeded = False
         self._import_dir = Path(__file__).resolve().parent.parent / "tempexport"
         self._import_file = self._import_dir / "planner_iw38_export.txt"
         self.board = None
@@ -153,6 +160,8 @@ class PlannerWindow(BaseToolWindow):
         ui_state: dict = {}
         seeded = False
         technicians = None
+        general_ustatus = None
+        general_status_flow = None
         if tasks is None:
             self._store_path = (Path(store_path) if store_path
                                 else planner_store.default_path())
@@ -160,7 +169,10 @@ class PlannerWindow(BaseToolWindow):
             tasks, general_workplaces = loaded.tasks, loaded.general_workplaces
             ui_state = loaded.ui
             technicians = loaded.technicians
+            general_ustatus = loaded.general_ustatus
+            general_status_flow = loaded.general_status_flow
             seeded = loaded.source == "seed"
+            self._seeded = seeded
             notice = self._load_notice(loaded)
             if loaded.problem == "unreadable":
                 # Never overwrite a file we could not read; run from memory.
@@ -177,6 +189,8 @@ class PlannerWindow(BaseToolWindow):
             on_state_change=self._schedule_save,
             ui_state=ui_state,
             technicians=technicians,
+            general_ustatus=general_ustatus,
+            general_status_flow=general_status_flow,
         )
         self.board.pack(fill="both", expand=True)
         status_bar, _ = self._build_status_bar(
@@ -273,7 +287,9 @@ class PlannerWindow(BaseToolWindow):
             state = self.board.export_state()
             planner_store.save_state(
                 self._store_path, state["tasks"], state["general_workplaces"],
-                state["ui"], state["technicians"])
+                state["ui"], state["technicians"],
+                general_ustatus=state.get("general_ustatus"),
+                general_status_flow=state.get("general_status_flow"))
             self._save_failed = False
         except Exception as exc:  # disk full, locked file, bad card data
             if not self._save_failed:
@@ -297,8 +313,10 @@ class PlannerWindow(BaseToolWindow):
     # ---- placeholder SAP callbacks ----------------------------------------
 
     def _send_changes(self):
-        dirty = self.board.dirty_tasks()
-        if not dirty:
+        pending = (self.board.pending_tasks()
+                   if hasattr(self.board, "pending_tasks")
+                   else self.board.dirty_tasks())
+        if not pending:
             self.report_status(
                 i18n.t("planner.status.nothing_staged", "Nothing staged to send"),
                 "info")
@@ -306,7 +324,7 @@ class PlannerWindow(BaseToolWindow):
         self.report_status(
             i18n.t("planner.status.staged_not_wired",
                    "{count} staged card(s); SAP send is not wired yet",
-                   count=len(dirty)),
+                   count=len(pending)),
             "warning",
         )
 
@@ -392,7 +410,13 @@ class PlannerWindow(BaseToolWindow):
             self._column_notice.show(notice)
             self.report_status(notice.text, "error")
             return
-        self.board.replace_tasks(result.cards)
+        attrs = tuple(attr for attr in (result.resolution.indices
+                                        if result.resolution else {})
+                      if attr in model.EDITABLE_ATTRS)
+        existing = [] if self._seeded else self.board.planner_tasks
+        merged = model.merge_reload(existing, result.cards, attrs)
+        self._seeded = False
+        self.board.replace_tasks(merged.cards)
         notice = (column_notice(result.resolution, result.headers, "IW38")
                   if result.resolution is not None else None)
         self._column_notice.show(notice)

@@ -17,7 +17,7 @@ from __future__ import annotations
 import tkinter as tk
 from collections.abc import Callable
 from dataclasses import dataclass
-from datetime import date
+from datetime import date, timedelta
 
 import customtkinter as ctk
 
@@ -41,6 +41,12 @@ def weekday_label(day: date) -> str:
     return tr(f"planner.day.{day.weekday()}", WEEKDAYS[day.weekday()])
 
 
+def card_order(task: dict) -> str:
+    """Displayed order number; unsent draft copies have no SAP number yet."""
+    return str(task.get("order") or "").strip() or tr(
+        "planner.card.draft_order", "DRAFT")
+
+
 def message_text(message: model.Message) -> str:
     return tr(f"planner.err.{message.code}",
               model.MESSAGE_TEXT.get(message.code, message.code),
@@ -55,7 +61,8 @@ def field_label(spec: model.FieldSpec) -> str:
 def state_text(state: str) -> str:
     return tr(f"planner.state.{state}", {"staged": "Staged",
                                          "sap_changed": "SAP changed",
-                                         "new": "New"}[state])
+                                         "new": "New",
+                                         "draft": "Draft"}[state])
 
 
 def attachment_state_text(state: str) -> str:
@@ -105,9 +112,10 @@ class PanelActions:
     on_escape: Callable[[], None]
     on_bulk: Callable[[str, str], None]
     today: Callable[[], date]
-    is_general: Callable[[str], bool]
+    is_general: Callable[[dict], bool]
     on_toggle_tech: Callable[[dict, str], None]
     technicians: Callable[[str], list[str]]
+    on_clone: Callable[[dict], None]
 
 
 class _FieldRow:
@@ -361,6 +369,7 @@ class PlannerDetailPanel(ctk.CTkFrame):
             "staged": self._chip("staged"),
             "sap_changed": self._chip("sap_changed"),
             "new": self._chip("new"),
+            "draft": self._chip("draft"),
         }
         self.state_actions = ctk.CTkFrame(head, fg_color="transparent")
         self.conflict_btn = ctk.CTkButton(
@@ -375,6 +384,20 @@ class PlannerDetailPanel(ctk.CTkFrame):
             height=20, corner_radius=6, fg_color=P["chip"],
             hover_color=P["chip_hover"], text_color=P["text"], font=self.font_xs,
             command=lambda: self._clear_flag("is_new"))
+        self.conflict_label = ctk.CTkLabel(
+            self.state_actions, text="", anchor="w", justify="left",
+            wraplength=240, text_color=P["conflict"], font=self.font_xs)
+        self.new_hint = ctk.CTkLabel(
+            self.state_actions,
+            text=tr("planner.detail.new_hint", "Added by the last reload."),
+            anchor="w", justify="left", wraplength=240,
+            text_color=P["muted"], font=self.font_xs)
+        self.draft_hint = ctk.CTkLabel(
+            self.state_actions,
+            text=tr("planner.detail.draft_hint",
+                    "Draft card \u2014 Send will create a new SAP order."),
+            anchor="w", justify="left", wraplength=240,
+            text_color=P["muted"], font=self.font_xs)
         self._tab_order: list[_FieldRow] = []
         self.core_holder = ctk.CTkFrame(self.card, fg_color="transparent")
         self.core_holder.pack(fill="x", padx=14, pady=(2, 0))
@@ -385,6 +408,13 @@ class PlannerDetailPanel(ctk.CTkFrame):
 
         foot = ctk.CTkFrame(self.card, fg_color="transparent")
         foot.pack(side="bottom", fill="x", padx=14, pady=(2, 8))
+        self.clone_btn = ctk.CTkButton(
+            foot, text=tr("planner.detail.clone", "Clone card"),
+            height=30, corner_radius=8, fg_color=P["chip"],
+            hover_color=P["chip_hover"], text_color=P["text"], font=self.font_s,
+            command=lambda: self._task is not None
+            and self._actions.on_clone(self._task))
+        self.clone_btn.pack(fill="x", pady=(0, 4))
         self.discard_btn = ctk.CTkButton(
             foot, text=tr("planner.detail.discard", "Discard changes"),
             height=30, corner_radius=8, fg_color=P["chip"],
@@ -470,6 +500,7 @@ class PlannerDetailPanel(ctk.CTkFrame):
             "staged": (P["staged_soft"], P["staged_text"]),
             "sap_changed": (P["conflict_soft"], P["conflict"]),
             "new": (P["new_soft"], P["new"]),
+            "draft": (P["accent_soft"], P["accent"]),
         }
         fill, text_colour = soft.get(state, (P["chip"], P["text"]))
         return ctk.CTkLabel(self.chips, text=state_text(state),
@@ -587,6 +618,19 @@ class PlannerDetailPanel(ctk.CTkFrame):
         except Exception:
             pass
 
+    def focus_field(self, attr: str) -> None:
+        if self._view != "card":
+            return
+        row = self.rows.get(attr)
+        if row is None:
+            self.focus_first()
+            return
+        row.widget.focus_set()
+        try:
+            row.widget.select_range(0, "end")
+        except Exception:
+            pass
+
     def commit_pending(self) -> None:
         """Apply any valid text still sitting in a field (before a selection
         change, so the edit lands on the card it was typed for)."""
@@ -602,7 +646,11 @@ class PlannerDetailPanel(ctk.CTkFrame):
 
     def _fill(self, task: dict) -> None:
         vocab = self._vocab
-        self.order_label.configure(text=task["order"])
+        label = card_order(task)
+        if task.get("is_draft") and task.get("source_order"):
+            label += " " + tr("planner.detail.from_order", "from {order}",
+                              order=task["source_order"])
+        self.order_label.configure(text=label)
         self.title_label.configure(text=task["title"])
         self._fill_state(task)
         known = task.get("known") or {}
@@ -625,7 +673,7 @@ class PlannerDetailPanel(ctk.CTkFrame):
                 row.set_was(None)
         self._fill_weekdays(task)
         self._fill_technicians(task)
-        if self._actions.is_general(task["team"]) and task.get("start_date"):
+        if self._actions.is_general(task) and task.get("start_date"):
             self.rows["team"].set_state(warning=tr(
                 "planner.detail.general_team",
                 "General backlog team: pick a team lane to plan it"))
@@ -660,20 +708,35 @@ class PlannerDetailPanel(ctk.CTkFrame):
     def _fill_state(self, task: dict) -> None:
         for chip in self.chip_labels.values():
             chip.pack_forget()
-        flags = (("staged", bool(task.get("dirty"))),
+        flags = (("draft", bool(task.get("is_draft"))),
+                 ("staged", bool(task.get("dirty"))),
                  ("sap_changed", bool(task.get("sap_conflict"))),
                  ("new", bool(task.get("is_new"))))
         for state, on in flags:
             if on:
                 self.chip_labels[state].pack(side="left", padx=(0, 4))
+        self.conflict_label.pack_forget()
+        self.new_hint.pack_forget()
+        self.draft_hint.pack_forget()
         self.conflict_btn.pack_forget()
         self.new_btn.pack_forget()
         self.state_actions.pack_forget()
-        if task.get("sap_conflict") or task.get("is_new"):
+        if task.get("sap_conflict") or task.get("is_new") or task.get("is_draft"):
             self.state_actions.pack(fill="x", pady=(4, 0))
+            if task.get("is_draft"):
+                self.draft_hint.pack(fill="x", pady=(0, 3))
             if task.get("sap_conflict"):
+                self.conflict_label.configure(text=tr(
+                    "planner.detail.sap_changed",
+                    "SAP changed silently: {field} {was} \u2192 {value}. "
+                    "Your board value is written on Send.",
+                    field=task.get("sap_field") or "?",
+                    was=task.get("sap_was") or "?",
+                    value=task.get("sap_value") or "?"))
+                self.conflict_label.pack(fill="x", pady=(0, 3))
                 self.conflict_btn.pack(fill="x", pady=(0, 2))
             if task.get("is_new"):
+                self.new_hint.pack(fill="x", pady=(0, 3))
                 self.new_btn.pack(fill="x", pady=(0, 2))
 
     def _fill_technicians(self, task: dict) -> None:
@@ -847,8 +910,8 @@ class PlannerDetailPanel(ctk.CTkFrame):
         current = self._task.get(row.spec.attr)
         if current is None:
             current = self._actions.today()
-            step = 0 if model.is_workday(current) else step
-        target = model.shift_workdays(current, step) if step else current
+            step = 0
+        target = current + timedelta(days=step) if step else current
         row.widget.delete(0, "end")
         row.widget.insert(0, model.format_date(target))
         self.commit(row)

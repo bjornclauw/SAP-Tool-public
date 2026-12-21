@@ -10,6 +10,7 @@ import customtkinter as ctk
 from tools import planner_model as model
 from ui import ui_styles, window_chrome
 from ui.planner_detail import (
+    card_order,
     tr,
 )
 
@@ -26,33 +27,140 @@ def general_settings(board):
     win = ctk.CTkToplevel(board)
     board._d_popovers.append(win)
     win.withdraw()
-    win.title(tr("planner.general.window", "General backlog workplaces"))
-    win.geometry("340x420")
+    win.title(tr("planner.general.window", "General backlog filter"))
+    win.geometry("360x640")
     win.configure(fg_color=LIGHT_PANEL)
     ctk.CTkLabel(win, text=tr("planner.general.title",
                               "Treat as general backlog"),
                  text_color=LIGHT_TEXT, font=board.font_l
                  ).pack(anchor="w", padx=16, pady=(14, 2))
-    ctk.CTkLabel(win, text=tr("planner.general.hint",
-                              "Cards from these workplaces live in the rail."),
-                 text_color=LIGHT_MUTED, font=board.font_s
-                 ).pack(anchor="w", padx=16, pady=(0, 8))
-    present = sorted({t["team"] for t in board.planner_tasks})
-    variables = {}
+    ctk.CTkLabel(win, text=tr(
+        "planner.general.hint",
+        "Cards in a checked workplace AND with a checked user status live in "
+        "the rail."),
+        text_color=LIGHT_MUTED, font=board.font_s, justify="left",
+        wraplength=310).pack(anchor="w", padx=16, pady=(0, 8))
+    present_teams = sorted(
+        {t["team"] for t in board.planner_tasks} | set(board._d_general))
+    vocab = board._d_vocab()
+    present_statuses = [str(t.get("ustatus") or "")
+                        for t in board.planner_tasks]
+    statuses = []
+    for value in (list(vocab.ustatus) + sorted(set(present_statuses))
+                  + sorted(board._d_general_states)):
+        if value and value not in statuses:
+            statuses.append(value)
+    team_vars = {}
+    status_vars = {}
+    flow_menus = {}
+    none_label = tr("planner.general.flow_none", "No change")
+    flow_labels = [none_label] + list(vocab.ustatus)
+    for value in board._d_general_flow.values():
+        if value and value not in flow_labels:
+            flow_labels.append(value)
     scroller = ctk.CTkScrollableFrame(win, fg_color="transparent")
     scroller.pack(fill="both", expand=True, padx=10)
-    for team in present:
+    ctk.CTkLabel(scroller, text=tr("planner.general.workplaces",
+                                   "Workplaces"),
+                 anchor="w", text_color=P["muted"], font=board.font_xs
+                 ).pack(fill="x", padx=8, pady=(6, 2))
+    for team in present_teams:
         var = tk.BooleanVar(value=team in board._d_general)
-        variables[team] = var
+        team_vars[team] = var
         ctk.CTkCheckBox(
             scroller, text=team, variable=var, onvalue=True,
             offvalue=False, font=board.font_s, text_color=LIGHT_TEXT,
             fg_color=P["accent"], hover_color=P["accent_hover"],
-        ).pack(anchor="w", padx=8, pady=4)
+        ).pack(anchor="w", padx=8, pady=3)
+    ctk.CTkLabel(scroller, text=tr("planner.general.statuses",
+                                   "User statuses"),
+                 anchor="w", text_color=P["muted"], font=board.font_xs
+                 ).pack(fill="x", padx=8, pady=(12, 2))
+    for status in statuses:
+        var = tk.BooleanVar(value=status in board._d_general_states)
+        status_vars[status] = var
+        ctk.CTkCheckBox(
+            scroller, text=status, variable=var, onvalue=True,
+            offvalue=False, font=board.font_s, text_color=LIGHT_TEXT,
+            fg_color=P["accent"], hover_color=P["accent_hover"],
+        ).pack(anchor="w", padx=8, pady=3)
+
+    ctk.CTkLabel(scroller, text=tr("planner.general.flow_title",
+                                   "Status transitions"),
+                 anchor="w", text_color=P["muted"], font=board.font_xs
+                 ).pack(fill="x", padx=8, pady=(12, 2))
+    ctk.CTkLabel(scroller, text=tr(
+        "planner.general.flow_hint",
+        "Applied when dragging from or back to the general backlog. Changes "
+        "are staged and sent to SAP."),
+        anchor="w", justify="left", wraplength=310,
+        text_color=P["muted"], font=board.font_xs
+    ).pack(fill="x", padx=8, pady=(0, 3))
+    flow_rows = (
+        ("team_backlog", tr("planner.general.flow_team_backlog",
+                            "To team backlog")),
+        ("day", tr("planner.general.flow_day", "To a day")),
+        ("rail", tr("planner.general.flow_rail",
+                    "Back to general backlog")),
+    )
+    for key, label in flow_rows:
+        row = ctk.CTkFrame(scroller, fg_color="transparent")
+        row.pack(fill="x", padx=8, pady=2)
+        ctk.CTkLabel(row, text=label, anchor="w", text_color=LIGHT_TEXT,
+                     font=board.font_s).pack(side="left")
+        menu = ctk.CTkOptionMenu(
+            row, values=flow_labels, width=120, height=26,
+            font=board.font_s, fg_color=P["chip"],
+            button_color=P["chip_hover"],
+            button_hover_color=P["scroll_hover"], text_color=P["text"],
+            dropdown_fg_color=P["panel"], dropdown_text_color=P["text"],
+            dropdown_font=board.font_s, dynamic_resizing=False,
+            command=lambda _value: _update_warning())
+        menu.set(board._d_general_flow.get(key, "") or none_label)
+        menu.pack(side="right")
+        flow_menus[key] = menu
+    flow_warn = ctk.CTkLabel(
+        scroller, text="", anchor="w", justify="left", wraplength=310,
+        text_color=P["conflict"], font=board.font_xs)
+
+    def _update_warning():
+        checked = {status for status, var in status_vars.items()
+                   if var.get()}
+        chosen = {key: (value if value != none_label else "")
+                  for key, value in ((k, m.get())
+                                     for k, m in flow_menus.items())}
+        warnings = []
+        if any(chosen[key] and chosen[key] in checked
+               for key in ("team_backlog", "day")):
+            warnings.append(tr(
+                "planner.general.flow_warn_out",
+                "A status for leaving the backlog is still checked above; "
+                "cards may return to the rail if the team is also checked."))
+        if chosen["rail"] and chosen["rail"] not in checked:
+            warnings.append(tr(
+                "planner.general.flow_warn_rail",
+                "The return status is not checked above; returned cards may "
+                "not appear in the rail."))
+        flow_warn.configure(text=" ".join(warnings))
+        if warnings:
+            if not flow_warn.winfo_ismapped():
+                flow_warn.pack(fill="x", padx=8, pady=(4, 2))
+        else:
+            flow_warn.pack_forget()
+
+    for child in scroller.winfo_children():
+        if isinstance(child, ctk.CTkCheckBox):
+            child.configure(command=_update_warning)
+    _update_warning()
 
     def apply():
-        board._d_general = {team for team, var in variables.items()
+        board._d_general = {team for team, var in team_vars.items()
                            if var.get()}
+        board._d_general_states = {status for status, var in status_vars.items()
+                                   if var.get()}
+        board._d_general_flow = {
+            key: (menu.get() if menu.get() != none_label else "")
+            for key, menu in flow_menus.items()}
         board._d_refresh_filter_menus()
         board._d_changed()
         win.destroy()
@@ -87,7 +195,7 @@ def show_popover(board, win):
 def task_row(board, parent, task, extra, command=None):
     row = ctk.CTkFrame(parent, fg_color=P["lane_alt"], corner_radius=7)
     row.pack(fill="x", pady=3)
-    ctk.CTkLabel(row, text=task["order"], text_color=LIGHT_TEXT,
+    ctk.CTkLabel(row, text=card_order(task), text_color=LIGHT_TEXT,
                  font=board.font_s).pack(side="left", padx=(10, 6), pady=6)
     ctk.CTkLabel(row, text=board._d_truncate(task["title"], 140),
                  text_color=LIGHT_MUTED, font=board.font_s
@@ -141,7 +249,8 @@ def offview_popover(board):
     days = board._d_days()
     reasons = {"earlier": tr("planner.offview.earlier", "earlier"),
                "later": tr("planner.offview.later", "later"),
-               "weekend": tr("planner.offview.weekend", "weekend only")}
+               "weekend": tr("planner.offview.weekend", "weekend only"),
+               "hidden": tr("planner.offview.hidden", "hidden day")}
     for task in tasks:
         reason = reasons[model.offview_reason(task, days)]
 
@@ -161,7 +270,7 @@ def goto_task(board, task):
     """Show the week of a card that is outside the view and select it."""
     week = model.card_week(task)
     if week is not None:
-        board._d_week = week
+        board._d_goto_week(week)
         if board._d_mode == "day":
             board._d_day = week
     board._d_view_changed()

@@ -1,5 +1,27 @@
 # SAP Work Order Tool
 
+## 2026.12.21.1 — 2026-12-21
+
+- Planner now fits laptop screens, scrolls Week columns horizontally, marks cards continuing beyond the visible days, and keeps Saturday and Sunday available.
+- Reloading SAP in Planner keeps board changes and local order, adds new orders with a NEW marker, and flags orders whose SAP values changed while keeping the board value.
+- Planner has a compact single-row five-week timeline with clickable weeks and days, planned-work underlines, localized month and day text, and Ctrl+click to show or hide individual weekdays.
+- Planner now removes the redundant Details button, combines reload/discard into an actions menu, and turns Compact/Ruim into an icon toggle.
+- Planner cards can be cloned into local draft cards marked DRAFT until SAP Send creates their new work orders; drafts can be filtered and deleted.
+- General backlog eligibility in Planner is now an AND filter over selected workplaces and selected user statuses, saved with the board; cards that do not match stay in their team lanes.
+- General backlog ordering now follows rail rank only, so cards with and without SAP dates can be reordered past each other anywhere in the rail.
+- Planner places backlog cards on a day with default hours (Week view 07:00–17:00; Day view 2 hours from the drop time). Moving a card back to the general or team backlog restores the original SAP dates/times, while moving from the general backlog to a team backlog keeps them unchanged.
+- Reordering cards inside the Planner general backlog rail now previews the card live in its target slot, swaps over neighbour card centres, and marks the original slot with a blue line instead of using a floating ghost; dragging a card out to the board leaves a ghost card in its rail slot.
+- Reordering cards in a Planner team/day column now ignores cards sitting in the general backlog rail, so visible cards can reach the last row of that day instead of being blocked by hidden card ranks.
+- Dragging a card from the Planner general backlog now applies configurable user-status transitions (defaults: team backlog 50RS, day 60RE, back to backlog 10CR), shows a preview card at the target team/day it will land on, and stages the status changes for SAP like other edits.
+- Clicking a card in the Planner general backlog rail now highlights its selected border immediately.
+- In Planner Day view, dragging a planned card vertically to another team lane moves the whole card to that team without changing its dates or times, including multi-day cards; clipped multi-day cards in Week view can also be dragged vertically to another team, with a ghost placeholder left in the old lane.
+- Multi-day cards can still be reordered vertically within their own team/day column, including long cards clipped by the visible week, without shifting sibling days.
+- In Planner Week view, multi-day cards whose start and end dates are both visible can still be dragged across days; long cards clipped by the visible week keep horizontal body drag off and use the card date fields instead, while a visible outer edge still resizes its own date. Day view keeps horizontal body drag for same-day cards only.
+- Planner Day view now opens zoomed to about 06:00–18:00 on wide screens, uses larger readable card text, and the Compact/Ruim toggle now also adjusts Day card height.
+- Dragging or resizing cards in Week view now shows a live start–end date badge; multi-day Day-view edge drags include the date in the time badge.
+- Planner Day view scrolls through the full 24 hours, auto-pans while dragging near the edges, keeps short cards from overlapping, and pins priority markers at the visible card edge.
+- Ctrl+clicking another day in Planner's Day view opens both days in Week view.
+
 ## 2026.12.20.9 — 2026-12-20
 
 - Settings → Update now shows the release-note text correctly on Windows PCs using the standard regional text encoding.

@@ -26,7 +26,12 @@ from typing import Any
 import customtkinter as ctk
 
 from tools import planner_model as model
-from tools.planner_data import PLANNER_TEAMS
+from tools.planner_data import (
+    DEFAULT_GENERAL_STATUS_FLOW,
+    GENERAL_STATUS_FLOW_KEYS,
+    PLANNER_TEAMS,
+    PLANNER_USTATUS,
+)
 from tools.planner_model import normalise_tasks  # noqa: F401  (public name)
 from ui import planner_board_input as board_input
 from ui import planner_board_paint as board_paint
@@ -35,10 +40,12 @@ from ui import planner_roster, ui_styles
 from ui.planner_detail import (
     PanelActions,
     PlannerDetailPanel,
+    card_order,
     state_text,
     tr,
     weekday_label,
 )
+from ui.planner_timeline import DensityToggle, PlannerTimeline, bind_tooltip
 
 # Keep CustomTkinter from switching the process to per-monitor DPI awareness
 # when it creates a popup: Tk 8.6 cannot rescale on DPI changes, so that would
@@ -73,6 +80,8 @@ class PlannerBoard(ctk.CTkFrame):
     D_CARD_H = 56
     D_CARD_H_COMFORT = 84
     D_DAY_CARD_H = 112
+    D_DAY_CARD_H_COMFORT = 132
+    D_DAY_MIN_CARD_W = 58
     D_ROW = D_CARD_H + 6
     D_ROW_COMFORT = D_CARD_H_COMFORT + 6
     D_ROW_DAY = D_DAY_CARD_H + 6
@@ -80,6 +89,10 @@ class PlannerBoard(ctk.CTkFrame):
     D_DAY_MIN_COMPACT = 128
     D_DAY_MIN_ROOMY = 176
     D_DAY_MIN_SINGLE = 220
+    D_DAY_MIN_HOUR = 34.0
+    D_DAY_VISIBLE_HOURS = 12.0
+    D_DAY_DEFAULT_START = 360
+    D_DAY_PAN_ZONE = 18
     D_COMPACT_BELOW = 900        # canvas px: tighter gutter/backlog/day columns
     D_RAIL_HEADER = 54
     D_RAIL_CARD_H = 64
@@ -91,6 +104,7 @@ class PlannerBoard(ctk.CTkFrame):
     D_PANEL_BAR_W = 40
     D_PANEL_NARROW_BELOW = 1280  # window px: details start collapsed
     D_TOOLBAR_COMPACT_BELOW = 1320
+    D_TIMELINE_MAX_W = 680
 
     def __init__(self, master, tasks: Iterable[dict] | None = None,
                  general_workplaces: Iterable[str] | None = None,
@@ -101,7 +115,9 @@ class PlannerBoard(ctk.CTkFrame):
                  today: date | None = None,
                  vocabulary: model.Vocabulary | None = None,
                  confirm: Callable[[str, str], bool] | None = None,
-                 technicians: Mapping[str, Iterable[str]] | None = None):
+                 technicians: Mapping[str, Iterable[str]] | None = None,
+                 general_ustatus: Iterable[str] | None = None,
+                 general_status_flow: Mapping[str, str] | None = None):
         super().__init__(master, fg_color=LIGHT_BG, corner_radius=0)
         ui_state = ui_state if isinstance(ui_state, dict) else {}
         self._on_send = on_send
@@ -110,22 +126,33 @@ class PlannerBoard(ctk.CTkFrame):
         self._vocab_static = vocabulary
         self._confirm = confirm or self._ask_confirm
         self._today = today or date.today()
-        self._d_week = model.workweek_start(self._today)
-        self._d_day = model.default_day(self._today)
+        self._d_week = model.monday_of(self._today)
+        self._d_day = self._today
         self._d_mode = "day" if ui_state.get("mode") == "day" else "week"
-        self._d_day_24h = bool(ui_state.get("day_24h"))
+        self._d_visible_weekdays: set[int] = set(range(model.CALENDAR_DAYS))
+        saved_visible = ui_state.get("visible_weekdays")
+        if isinstance(saved_visible, (list, tuple)):
+            days = {int(value) for value in saved_visible
+                    if str(value).lstrip("-").isdigit()
+                    and 0 <= int(value) < model.CALENDAR_DAYS}
+            if days:
+                self._d_visible_weekdays = days
+        self._d_day_range: tuple[int, int] = (0, 1440)
+        self._d_day_view_set = False
+        self._d_day_last_day_w = 0.0
         self._d_day_drag: dict | None = None
-        self._d_day_range: tuple[int, int] = (0, 1440) if self._d_day_24h else (360, 1080)
+        self._d_day_pan: dict | None = None
+        self._d_day_pan_job = None
         self._d_tech_pin: str | None = None
         self._d_tech_hover: str | None = None
         saved_week = model.coerce_date(ui_state.get("week_start"))
         saved_day = model.coerce_date(ui_state.get("day"))
-        if saved_day is not None and model.is_workday(saved_day):
+        if saved_day is not None:
             self._d_day = saved_day
         if self._d_mode == "day":
-            self._d_week = model.workweek_start(self._d_day)
+            self._d_week = model.monday_of(self._d_day)
         elif saved_week is not None:
-            self._d_week = saved_week - timedelta(days=saved_week.weekday())
+            self._d_week = model.monday_of(saved_week)
         self.planner_tasks = model.normalise_tasks(tasks,
                                                    week_start=self._d_week)
         self._d_roster = model.roster_for_cards(self.planner_tasks, technicians)
@@ -133,6 +160,15 @@ class PlannerBoard(ctk.CTkFrame):
         self._d_density = ("compact" if ui_state.get("density") == "compact"
                            else "comfort")
         self._d_general = set(general_workplaces or ("WP-G",))
+        self._d_general_states = (
+            {str(value) for value in general_ustatus}
+            if general_ustatus is not None else set(PLANNER_USTATUS))
+        self._d_general_flow = dict(DEFAULT_GENERAL_STATUS_FLOW)
+        if isinstance(general_status_flow, Mapping):
+            for key in GENERAL_STATUS_FLOW_KEYS:
+                if key in general_status_flow:
+                    self._d_general_flow[key] = str(
+                        general_status_flow.get(key) or "")
         self._d_selected: int | None = None
         self._d_selection: list[int] = []
         self._d_preview = []
@@ -148,6 +184,9 @@ class PlannerBoard(ctk.CTkFrame):
         self._d_rail_maxoff = 0
         self._d_rail_hits = []
         self._d_rail_overlay = []
+        self._d_rail_preview_id = None
+        self._d_rail_preview_index = None
+        self._d_rail_preview_hidden = False
         self._d_offset = 0
         self._d_maxoff = 0
         self._d_xoffset = 0
@@ -196,6 +235,22 @@ class PlannerBoard(ctk.CTkFrame):
         self._d_font_day_title = tkfont.Font(family="Segoe UI", size=11,
                                              weight="bold")
         self._d_font_day_meta = tkfont.Font(family="Segoe UI", size=8)
+        self._d_font_day_order_compact = tkfont.Font(
+            family="Segoe UI", size=10, weight="bold")
+        self._d_font_day_order_comfort = tkfont.Font(
+            family="Segoe UI", size=11, weight="bold")
+        self._d_font_day_title_compact = tkfont.Font(
+            family="Segoe UI", size=9)
+        self._d_font_day_title_comfort = tkfont.Font(
+            family="Segoe UI", size=10)
+        self._d_font_day_body_compact = tkfont.Font(
+            family="Segoe UI", size=9)
+        self._d_font_day_body_comfort = tkfont.Font(
+            family="Segoe UI", size=10)
+        self._d_font_day_meta_compact = tkfont.Font(
+            family="Segoe UI", size=8, weight="bold")
+        self._d_font_day_meta_comfort = tkfont.Font(
+            family="Segoe UI", size=9, weight="bold")
 
         self.stage = ctk.CTkFrame(self, fg_color="transparent")
         self.stage.pack(fill="both", expand=True)
@@ -234,12 +289,16 @@ class PlannerBoard(ctk.CTkFrame):
         self._d_update_send()
         self._d_emit()
 
+    def _d_is_general_task(self, task):
+        """General-backlog eligibility: workplace AND user status both checked."""
+        return (task.get("team") in self._d_general
+                and str(task.get("ustatus") or "") in self._d_general_states)
+
     def _d_all_teams(self):
-        present = {task["team"] for task in self.planner_tasks}
-        general = {team for team in self._d_general if team in present}
-        ordered = [team for team in PLANNER_TEAMS
-                   if team in present and team not in general]
-        ordered += sorted(present - set(ordered) - general)
+        present = {task["team"] for task in self.planner_tasks
+                   if not self._d_is_general_task(task)}
+        ordered = [team for team in PLANNER_TEAMS if team in present]
+        ordered += sorted(present - set(ordered))
         return ordered
 
     def _d_teams(self):
@@ -252,7 +311,8 @@ class PlannerBoard(ctk.CTkFrame):
 
     def _d_days(self) -> list[date]:
         if self._d_mode == "week":
-            return model.week_dates(self._d_week)
+            return [self._d_week + timedelta(days=index)
+                    for index in sorted(self._d_visible_weekdays)]
         return [self._d_day]
 
     def _d_span(self, task):
@@ -384,6 +444,7 @@ class PlannerBoard(ctk.CTkFrame):
         canvas.bind("<Double-Button-1>", self._d_double_click)
         canvas.bind("<Button-3>", self._d_context_menu)
         canvas.bind("<MouseWheel>", self._d_wheel)
+        canvas.bind("<Shift-MouseWheel>", self._d_wheel_x)
         canvas.bind("<Motion>", self._d_hover)
         canvas.bind("<Leave>", self._d_leave)
         self._d_bind_keys(canvas)
@@ -402,78 +463,72 @@ class PlannerBoard(ctk.CTkFrame):
         self._d_toolbar = top
 
         # Right-hand group first: pack gives earlier widgets priority, so the
-        # action buttons are never the ones clipped on a narrow window.
+        # action controls are never the ones clipped on a narrow window.
+        self._d_actions_btn = ctk.CTkButton(
+            top, text="\u22ef", width=36, height=34, corner_radius=8,
+            font=self.font_l, fg_color=P["chip"],
+            hover_color=P["chip_hover"], text_color=P["text"],
+            command=self._d_open_actions_menu)
+        self._d_actions_btn.pack(side="right", padx=(0, 18))
+        bind_tooltip(self._d_actions_btn,
+                     lambda: tr("planner.timeline.actions", "More actions"))
         self._d_send_btn = self._btn(
             top, tr("planner.send", "Send changes"), self._d_send, 142,
             primary=True, height=34, font=self.font_l)
-        self._d_send_btn.pack(side="right", padx=(0, 18))
-        self._d_reload_btn = self._btn(
-            top, tr("planner.reload", "Reload SAP"), self._d_reload, 100)
-        self._d_reload_btn.pack(side="right", padx=(0, 8))
-        self._d_discard_btn = self._btn(
-            top, tr("planner.discard_all", "Discard all"),
-            self._d_discard_all, 100)
-        self._d_discard_btn.pack(side="right", padx=(0, 8))
-        self._d_panel_btn = self._btn(
-            top, tr("planner.panel.toggle", "Details"), self._d_toggle_panel,
-            72)
-        self._d_panel_btn.pack(side="right", padx=(0, 8))
+        self._d_send_btn.pack(side="right", padx=(0, 6))
+        self._d_density_toggle = DensityToggle(top, self._d_set_density)
+        self._d_density_toggle.pack(side="right", padx=(0, 8))
 
         title = ctk.CTkFrame(top, fg_color="transparent")
-        title.pack(side="left", padx=(20, 12), pady=6)
+        title.pack(side="left", padx=(18, 8), pady=6)
         ctk.CTkLabel(title, text=tr("planner.title", "Planner"),
-                     text_color=LIGHT_TEXT, font=self.font_xxl).pack(anchor="w")
-        self._d_subtitle = ctk.CTkLabel(title, text="", text_color=LIGHT_MUTED,
-                                        font=self.font_s, anchor="w",
-                                        width=190)
-        self._d_subtitle.pack(anchor="w")
+                     text_color=LIGHT_TEXT, font=self.font_xxl).pack()
 
-        nav = ctk.CTkFrame(top, fg_color="transparent")
-        nav.pack(side="left", padx=(4, 0))
-        self._btn(nav, "\u2039", lambda: self._d_shift_week(-1), 28,
-                  font=self.font_l).pack(side="left", padx=2)
-        self._btn(nav, tr("planner.nav.today", "Today"), self._d_go_today,
-                  58).pack(side="left", padx=2)
-        self._btn(nav, "\u203a", lambda: self._d_shift_week(1), 28,
-                  font=self.font_l).pack(side="left", padx=2)
+        self._d_timeline_holder = ctk.CTkFrame(top, fg_color="transparent")
+        self._d_timeline_holder.pack(side="left", fill="both", expand=True,
+                                     padx=(0, 10), pady=7)
+        self._d_timeline_holder.grid_rowconfigure(0, weight=1)
+        self._d_timeline_holder.grid_columnconfigure(0, weight=0)
+        self._d_timeline_holder.grid_columnconfigure(1, weight=1)
+        self._d_timeline = PlannerTimeline(
+            self._d_timeline_holder,
+            on_step=self._d_timeline_step,
+            on_today=self._d_go_today,
+            on_select_week=self._d_timeline_select_week,
+            on_select_day=self._d_timeline_select_day,
+            on_toggle_day=self._d_timeline_toggle_day,
+            get_week=lambda: self._d_week,
+            get_mode=lambda: self._d_mode,
+            get_selected_day=lambda: self._d_day,
+            get_visible_weekdays=lambda: set(self._d_visible_weekdays),
+            get_planned_ranges=self._d_planned_ranges,
+        )
+        self._d_timeline.grid(row=0, column=0, pady=1, sticky="w")
+        self._d_timeline_holder.bind("<Configure>",
+                                     self._d_place_timeline, add="+")
+        self._d_place_timeline()
 
-        mode = ctk.CTkFrame(top, fg_color="transparent")
-        mode.pack(side="left", padx=(14, 0))
-        self._d_mode_btns = {}
-        for label, value in ((tr("planner.mode.week", "Week"), "week"),
-                             (tr("planner.mode.day", "Day"), "day")):
-            button = ctk.CTkButton(
-                mode, text=label, width=50, height=30, corner_radius=8,
-                font=self.font_s, fg_color=P["chip"],
-                hover_color=P["chip_hover"], text_color=P["muted"],
-                command=lambda v=value: self._d_set_mode(v))
-            button.pack(side="left", padx=2)
-            self._d_mode_btns[value] = button
-        self._btn(mode, "\u2039", lambda: self._d_shift_day(-1), 26,
-                  font=self.font_l).pack(side="left", padx=(8, 2))
-        self._d_day_label = ctk.CTkLabel(
-            mode, text="", width=66, text_color=LIGHT_TEXT, font=self.font_s)
-        self._d_day_label.pack(side="left")
-        self._btn(mode, "\u203a", lambda: self._d_shift_day(1), 26,
-                  font=self.font_l).pack(side="left", padx=(2, 0))
-
-        density = ctk.CTkFrame(top, fg_color="transparent")
-        density.pack(side="left", padx=(14, 0))
-        self._d_density_btns = {}
-        for key, value in (("planner.density.compact", "compact"),
-                           ("planner.density.comfort", "comfort")):
-            button = ctk.CTkButton(
-                density, text=tr(key, value.title()), width=58, height=30,
-                corner_radius=8, font=self.font_s, fg_color=P["chip"],
-                hover_color=P["chip_hover"], text_color=P["muted"],
-                command=lambda v=value: self._d_set_density(v))
-            button.pack(side="left", padx=2)
-            self._d_density_btns[value] = button
-        self._d_day_hour_btn = ctk.CTkButton(
-            density, text="00\u201324", width=52, height=30, corner_radius=8,
-            font=self.font_s, fg_color=P["chip"], hover_color=P["chip_hover"],
-            text_color=P["muted"], command=self._d_toggle_day_24h)
-        self._d_day_hour_btn.pack(side="left", padx=(10, 2))
+    def _d_place_timeline(self, event=None):
+        timeline = getattr(self, "_d_timeline", None)
+        holder = getattr(self, "_d_timeline_holder", None)
+        if timeline is None or holder is None:
+            return
+        try:
+            available = event.width if event is not None else holder.winfo_width()
+        except Exception:
+            return
+        if available <= 1:
+            return
+        try:
+            scale = float(timeline._get_widget_scaling())
+        except Exception:
+            scale = 1.0
+        logical_available = int(max(1, available - 1) / max(0.1, scale))
+        width = max(1, min(self.D_TIMELINE_MAX_W, logical_available))
+        try:
+            timeline.configure(width=width)
+        except Exception:
+            pass
 
     def _build_filter_bar(self, shell):
         bar = ctk.CTkFrame(shell, fg_color=LIGHT_BG, corner_radius=0,
@@ -489,6 +544,14 @@ class PlannerBoard(ctk.CTkFrame):
         self._d_offview_btn.configure(fg_color=P["rail_head"],
                                       hover_color=P["rail_border"],
                                       text_color=P["rail_text"])
+        self._d_hidden_btn = self._btn(bar, "", self._d_show_all_days, 180,
+                                       height=28)
+        self._d_hidden_btn.configure(fg_color=P["staged_soft"],
+                                     hover_color=P["staged_fill"],
+                                     text_color=P["staged_text"])
+        bind_tooltip(self._d_hidden_btn,
+                     lambda: tr("planner.timeline.hidden_days_tip",
+                                "Show all days"))
 
         self._d_search_var = tk.StringVar()
         self._d_search = ctk.CTkEntry(
@@ -524,9 +587,10 @@ class PlannerBoard(ctk.CTkFrame):
             on_escape=self._d_focus_canvas,
             on_bulk=self._d_bulk,
             today=lambda: self._today,
-            is_general=lambda team: team in self._d_general,
+            is_general=self._d_is_general_task,
             on_toggle_tech=self._d_toggle_tech,
             technicians=lambda team: list(self._d_roster.get(team, ())),
+            on_clone=self._d_clone_task,
         )
         self._d_detail = PlannerDetailPanel(content, actions, self._d_vocab,
                                             width=self.D_PANEL_MIN)
@@ -572,9 +636,6 @@ class PlannerBoard(ctk.CTkFrame):
         else:
             self._d_detail.pack(side="right", fill="y", padx=(14, 0),
                                 before=self._d_board_frame)
-        label = self._d_panel_btn
-        label.configure(fg_color=P["chip"] if collapsed else P["accent_soft"],
-                        text_color=P["text"] if collapsed else P["accent"])
         self._d_draw_bar()
         self._d_schedule_redraw()
 
@@ -597,15 +658,6 @@ class PlannerBoard(ctk.CTkFrame):
         if compact != self._d_toolbar_compact:
             self._d_toolbar_compact = compact
             self._d_send_btn.configure(width=118 if compact else 142)
-            self._d_reload_btn.configure(
-                text=tr("planner.reload_short", "Reload") if compact
-                else tr("planner.reload", "Reload SAP"),
-                width=76 if compact else 100)
-            self._d_discard_btn.configure(
-                text=tr("planner.discard_short", "Discard") if compact
-                else tr("planner.discard_all", "Discard all"),
-                width=76 if compact else 100)
-            self._d_panel_btn.configure(width=64 if compact else 72)
             self._d_update_send()
         self._d_apply_panel()
 
@@ -634,13 +686,16 @@ class PlannerBoard(ctk.CTkFrame):
         self._d_detail.refresh()
         self._d_draw_bar()
 
-    def _d_open_detail(self):
+    def _d_open_detail(self, focus=None):
         """Show the panel (if hidden) and put the cursor in its first field."""
         if self._d_panel_collapsed():
             self._d_set_panel_collapsed(False)
         if self._d_selected is not None:
             self.update_idletasks()
-            self._d_detail.focus_first()
+            if focus and hasattr(self._d_detail, "focus_field"):
+                self._d_detail.focus_field(focus)
+            else:
+                self._d_detail.focus_first()
 
     def _d_focus_canvas(self):
         if self._d_canvas is not None:
@@ -666,6 +721,7 @@ class PlannerBoard(ctk.CTkFrame):
             self._d_selected = task_id
         self._d_render_detail()
         self._d_redraw()
+        self._d_render_rail()
         if reveal and self._d_selected is not None:
             self._d_ensure_visible(self._d_task(self._d_selected))
 
@@ -676,6 +732,7 @@ class PlannerBoard(ctk.CTkFrame):
         self._d_selected = None
         self._d_render_detail()
         self._d_redraw()
+        self._d_render_rail()
 
     def _d_selected_tasks(self) -> list[dict]:
         return [t for t in map(self._d_task, self._d_selection) if t]
@@ -693,17 +750,16 @@ class PlannerBoard(ctk.CTkFrame):
 
     def _d_visible(self):
         return [task for task in self._d_active_tasks()
-                if task["team"] not in self._d_general
+                if not self._d_is_general_task(task)
                 and model.matches(task, self._filters)]
 
     def _d_rail_tasks(self):
         # The team filter scopes the lanes, not the general backlog.
         return sorted(
             [t for t in self.planner_tasks
-             if t["team"] in self._d_general
+             if self._d_is_general_task(t)
              and model.matches(t, self._filters, skip=("team",))],
-            key=lambda t: (t.get("start_date") is not None,
-                           t.get("rail_rank", t.get("rank", 0)),
+            key=lambda t: (t.get("rail_rank", t.get("rank", 0)),
                            t["order"]))
 
     def _d_set_team(self, value):
@@ -752,7 +808,10 @@ class PlannerBoard(ctk.CTkFrame):
         """Menu label -> filter value for one filter menu."""
         vocab = self._d_vocab()
         if key == "team":
-            teams = self._d_all_teams() + sorted(self._d_general)
+            teams = self._d_all_teams()
+            for team in sorted(self._d_general):
+                if team not in teams:
+                    teams.append(team)
             return {tr("planner.filter.all_teams", "All teams"): "",
                     **{team: team for team in teams}}
         if key == "priority":
@@ -773,7 +832,9 @@ class PlannerBoard(ctk.CTkFrame):
         return {"staged": sum(1 for t in self.planner_tasks if t.get("dirty")),
                 "sap_changed": sum(1 for t in self.planner_tasks
                                    if t.get("sap_conflict")),
-                "new": sum(1 for t in self.planner_tasks if t.get("is_new"))}
+                "new": sum(1 for t in self.planner_tasks if t.get("is_new")),
+                "draft": sum(1 for t in self.planner_tasks
+                             if t.get("is_draft"))}
 
     def _d_refresh_filter_menus(self):
         """Keep the option menus' lists and current labels in step with the data."""
@@ -804,99 +865,201 @@ class PlannerBoard(ctk.CTkFrame):
 
     def _d_set_mode(self, mode):
         if mode == "day" and self._d_mode != "day":
-            week = self._d_days()
+            week = model.calendar_week_dates(self._d_week)
             if self._d_day not in week:
-                self._d_day = (self._today if self._today in week else week[0])
+                self._d_day = self._today if self._today in week else week[0]
         self._d_mode = mode
-        self._d_week = model.workweek_start(
-            self._d_day if mode == "day" else self._d_week)
+        if mode == "day":
+            self._d_week = model.monday_of(self._d_day)
         self._d_view_changed()
 
-    def _d_shift_day(self, step):
-        if self._d_mode != "day":
-            week = self._d_days()
+    def _d_goto_week(self, day: date) -> date:
+        """Select a week; changing weeks restores the full seven-day view."""
+        monday = model.monday_of(day)
+        if monday != self._d_week:
+            self._d_week = monday
+            self._d_visible_weekdays = set(range(model.CALENDAR_DAYS))
+        return self._d_week
+
+    def _d_shift_day(self, step, reset_x=None):
+        was_day = self._d_mode == "day"
+        if not was_day:
+            week = model.calendar_week_dates(self._d_week)
             self._d_day = self._today if self._today in week else week[0]
         self._d_mode = "day"
-        self._d_day = model.shift_workdays(self._d_day, step)
-        self._d_week = model.workweek_start(self._d_day)
-        self._d_view_changed()
+        self._d_day += timedelta(days=step)
+        self._d_goto_week(self._d_day)
+        self._d_view_changed(reset_x=(not was_day) if reset_x is None else reset_x)
 
     def _d_shift_week(self, step):
         delta = timedelta(days=7 * step)
-        self._d_week += delta
+        self._d_goto_week(self._d_week + delta)
         if self._d_mode == "day":
             self._d_day += delta
-        self._d_view_changed()
+        self._d_view_changed(reset_x=False)
 
     def _d_go_today(self):
         self._today = date.today() if self._today_is_live else self._today
-        self._d_week = model.workweek_start(self._today)
-        self._d_day = model.default_day(self._today)
-        self._d_view_changed()
+        self._d_goto_week(self._today)
+        self._d_day = self._today
+        self._d_view_changed(reset_x=False)
 
     _today_is_live = False
 
     def _d_goto_date(self, day: date):
-        self._d_week = model.workweek_start(day)
+        self._d_goto_week(day)
         if self._d_mode == "day":
-            self._d_day = day if model.is_workday(day) else self._d_week
-        self._d_view_changed()
+            self._d_day = day
+        self._d_view_changed(reset_x=False)
 
-    def _d_view_changed(self):
+    def _d_timeline_step(self, step):
+        if self._d_mode == "day":
+            self._d_day += timedelta(days=step)
+            self._d_goto_week(self._d_day)
+        else:
+            self._d_goto_week(self._d_week + timedelta(days=7 * step))
+        self._d_view_changed(reset_x=False)
+
+    def _d_timeline_select_week(self, monday):
+        self._d_goto_week(monday)
+        self._d_mode = "week"
+        self._d_view_changed(reset_x=False)
+
+    def _d_timeline_select_day(self, day):
+        was_day = self._d_mode == "day"
+        self._d_day = day
+        self._d_goto_week(day)
+        self._d_mode = "day"
+        self._d_view_changed(reset_x=not was_day)
+
+    def _d_timeline_toggle_day(self, day):
+        weekday = day.weekday()
+        if self._d_mode == "day":
+            current = self._d_day.weekday()
+            if weekday == current:
+                return
+            self._d_visible_weekdays = {current, weekday}
+            self._d_day = day
+            self._d_week = model.monday_of(day)
+            self._d_mode = "week"
+            self._d_xoffset = 0
+            self._d_offset = 0
+            self._d_view_changed(reset_x=False)
+            return
+        visible = set(self._d_visible_weekdays)
+        if weekday in visible:
+            if len(visible) <= 1:
+                return
+            visible.remove(weekday)
+        else:
+            visible.add(weekday)
+        self._d_visible_weekdays = visible
+        self._d_week = model.monday_of(day)
+        self._d_mode = "week"
         self._d_xoffset = 0
         self._d_offset = 0
+        self._d_view_changed(reset_x=False)
+
+    def _d_planned_ranges(self):
+        return [(task.get("start_date"), task.get("stop_date"))
+                for task in self.planner_tasks
+                if task.get("start_date") is not None
+                and task.get("stop_date") is not None
+                and not model.in_team_backlog(task)]
+
+    def _d_hidden_day_count(self) -> int:
+        if self._d_mode != "week":
+            return 0
+        hidden = [self._d_week + timedelta(days=index)
+                  for index in range(model.CALENDAR_DAYS)
+                  if index not in self._d_visible_weekdays]
+        if not hidden:
+            return 0
+        count = 0
+        for task in self._d_visible():
+            start, stop = task.get("start_date"), task.get("stop_date")
+            if start is None or stop is None:
+                continue
+            if any(start <= day <= stop for day in hidden):
+                count += 1
+        return count
+
+    def _d_show_all_days(self):
+        if len(self._d_visible_weekdays) == model.CALENDAR_DAYS:
+            return
+        self._d_visible_weekdays = set(range(model.CALENDAR_DAYS))
+        self._d_xoffset = 0
+        self._d_offset = 0
+        self._d_view_changed()
+
+    def _d_open_actions_menu(self):
+        menu = tk.Menu(
+            self, tearoff=0, bg=P["panel"], fg=P["text"],
+            activebackground=P["accent"], activeforeground="#ffffff",
+            disabledforeground=P["faint"], font=self.font_s)
+        menu.add_command(label=tr("planner.reload", "Reload SAP"),
+                         command=self._d_reload)
+        menu.add_separator()
+        dirty = len(self.dirty_tasks())
+        menu.add_command(
+            label=tr("planner.discard_all", "Discard all"),
+            command=self._d_discard_all,
+            state="normal" if dirty else "disabled",
+            foreground=P["conflict"] if dirty else P["faint"])
+        try:
+            x = self._d_actions_btn.winfo_rootx()
+            y = (self._d_actions_btn.winfo_rooty()
+                 + self._d_actions_btn.winfo_height() + 2)
+            menu.tk_popup(x, y)
+        finally:
+            try:
+                menu.grab_release()
+            finally:
+                menu.destroy()
+
+    def _d_view_changed(self, reset_x=True):
+        if self._d_mode == "day":
+            if reset_x or not self._d_day_view_set:
+                self._d_xoffset = self._d_day_default_xoffset()
+                self._d_day_view_set = True
+                self._d_day_last_day_w = self._d_geom()[2]
+            self._d_offset = 0
+        else:
+            self._d_xoffset = 0
+            self._d_offset = 0
         self._d_update_mode_buttons()
         self._d_update_send()
         self._d_redraw()
         self._d_emit()
 
     def _d_update_mode_buttons(self):
-        for value, button in getattr(self, "_d_mode_btns", {}).items():
+        toggle = getattr(self, "_d_density_toggle", None)
+        if toggle is not None:
             try:
-                button.configure(
-                    fg_color=LIGHT_TEXT if self._d_mode == value else P["chip"],
-                    text_color="#ffffff" if self._d_mode == value else P["muted"])
+                toggle.set_value(self._d_density)
             except Exception:
                 pass
-        week_mode = self._d_mode == "week"
-        for value, button in getattr(self, "_d_density_btns", {}).items():
+        timeline = getattr(self, "_d_timeline", None)
+        if timeline is not None:
             try:
-                active = week_mode and self._d_density == value
-                button.configure(
-                    state="normal" if week_mode else "disabled",
-                    fg_color=(LIGHT_TEXT if active else
-                              (P["chip"] if week_mode else P["lane_alt"])),
-                    text_color=("#ffffff" if active else
-                                (P["muted"] if week_mode else P["faint"])))
+                timeline.refresh()
             except Exception:
                 pass
-        hour_btn = getattr(self, "_d_day_hour_btn", None)
-        if hour_btn is not None:
-            try:
-                day_mode = self._d_mode == "day"
-                active = day_mode and self._d_day_24h
-                hour_btn.configure(
-                    state="normal" if day_mode else "disabled",
-                    fg_color=(P["accent"] if active else
-                              (P["chip"] if day_mode else P["lane_alt"])),
-                    text_color=("#ffffff" if active else
-                                (P["muted"] if day_mode else P["faint"])))
-            except Exception:
-                pass
-        label = getattr(self, "_d_day_label", None)
-        if label is not None:
-            try:
-                label.configure(
-                    text=(self._d_day_text(self._d_day) if self._d_mode == "day"
-                          else tr("planner.nav.week_word", "Mon\u2013Fri")))
-            except Exception:
-                pass
-        subtitle = getattr(self, "_d_subtitle", None)
-        if subtitle is not None:
-            try:
-                subtitle.configure(text=self._d_week_label())
-            except Exception:
-                pass
+        self._d_update_hidden_indicator()
+
+    def _d_update_hidden_indicator(self):
+        button = getattr(self, "_d_hidden_btn", None)
+        if button is None:
+            return
+        count = self._d_hidden_day_count()
+        if count:
+            button.configure(text=tr(
+                "planner.timeline.hidden_days",
+                "{count} cards on hidden days", count=count))
+            if not button.winfo_ismapped():
+                button.pack(side="right", padx=4, pady=9)
+        else:
+            button.pack_forget()
 
     # ---- changes -----------------------------------------------------------------
 
@@ -904,16 +1067,53 @@ class PlannerBoard(ctk.CTkFrame):
         """Cards whose board values differ from the known-good SAP values."""
         return [task for task in self.planner_tasks if task.get("dirty")]
 
+    def pending_tasks(self):
+        """Cards Send must process: new draft orders plus staged edits."""
+        return [task for task in self.planner_tasks
+                if model.needs_send(task)]
+
+    def _d_clone_task(self, task_or_id):
+        """Create a local draft copy of a card; Send creates its SAP order."""
+        task_id = (task_or_id.get("id") if isinstance(task_or_id, dict)
+                   else task_or_id)
+        source = self._d_task(task_id)
+        if source is None:
+            return None
+        new_id = max((int(t.get("id") or 0) for t in self.planner_tasks),
+                     default=0) + 1
+        draft = model.clone_draft(source, new_id)
+        self.planner_tasks.append(draft)
+        self._d_place_last(draft)
+        self._d_selection = [draft["id"]]
+        self._d_selected = draft["id"]
+        self._d_render_detail()
+        self._d_changed()
+        self._d_ensure_visible(draft)
+        self._d_open_detail("title")
+        return draft
+
+    def _d_delete_draft(self, task_or_id):
+        task_id = (task_or_id.get("id") if isinstance(task_or_id, dict)
+                   else task_or_id)
+        task = self._d_task(task_id)
+        if task is None or not task.get("is_draft"):
+            return
+        self.planner_tasks = [t for t in self.planner_tasks if t is not task]
+        self._d_prune_selection()
+        self._d_render_detail()
+        self._d_changed()
+
     def export_state(self) -> dict[str, Any]:
         """Everything the window persists: cards, rosters, teams and UI state."""
         return {
             "tasks": model.serialise_tasks(self.planner_tasks),
             "general_workplaces": sorted(self._d_general),
+            "general_ustatus": sorted(self._d_general_states),
+            "general_status_flow": dict(self._d_general_flow),
             "technicians": {team: list(names)
                             for team, names in sorted(self._d_roster.items())},
             "ui": {
                 "mode": self._d_mode,
-                "day_24h": self._d_day_24h,
                 "density": self._d_density,
                 "week_start": self._d_week.isoformat(),
                 "day": self._d_day.isoformat(),
@@ -921,6 +1121,7 @@ class PlannerBoard(ctk.CTkFrame):
                 "rail_open": self._d_rail_open,
                 "backlog_folded": self._d_backlog_folded,
                 "collapsed_lanes": sorted(self._d_collapsed),
+                "visible_weekdays": sorted(self._d_visible_weekdays),
             },
         }
 
@@ -966,8 +1167,7 @@ class PlannerBoard(ctk.CTkFrame):
         self._d_changed()
 
     def _d_update_send(self):
-        counts = self._d_state_counts()
-        dirty = counts["staged"]
+        dirty = len(self.pending_tasks())
         compact = self._d_toolbar_compact
         if self._d_send_btn is not None:
             try:
@@ -975,8 +1175,6 @@ class PlannerBoard(ctk.CTkFrame):
                         else tr("planner.send", "Send changes"))
                 self._d_send_btn.configure(
                     text=f"{base} ({dirty})" if dirty else base)
-                self._d_discard_btn.configure(
-                    state="normal" if dirty else "disabled")
             except Exception:
                 pass
         try:
@@ -998,19 +1196,20 @@ class PlannerBoard(ctk.CTkFrame):
             self._d_refresh_filter_menus()
         except Exception:
             pass
+        self._d_update_hidden_indicator()
         self._d_update_mode_buttons()
 
     # ---- staging from the panel, menus and keys -------------------------------------
 
     def _d_place_last(self, task):
         """Rank the card last in its team/day column(s) (or the rail)."""
-        if task["team"] in self._d_general:
+        if self._d_is_general_task(task):
             ranks = [t.get("rail_rank", 0) for t in self.planner_tasks
-                     if t["team"] in self._d_general and t is not task]
+                     if self._d_is_general_task(t) and t is not task]
             task["rail_rank"] = max(ranks, default=-1) + 1
             return
         start, stop = task.get("start_date"), task.get("stop_date")
-        if start is None or stop is None:
+        if model.in_team_backlog(task):
             ranks = [t.get("rank", 0) for t in self._d_bucket(
                 task["team"], None) if t is not task]
             task["rank"] = max(ranks, default=-1) + 1
@@ -1021,6 +1220,7 @@ class PlannerBoard(ctk.CTkFrame):
         while day <= stop:
             bucket = [t for t in self.planner_tasks
                       if t is not task and t["team"] == task["team"]
+                      and not model.in_team_backlog(t)
                       and t.get("start_date") is not None
                       and t["start_date"] <= day <= t.get("stop_date")]
             next_rank = max((model.day_rank(t, day) for t in bucket),
@@ -1036,13 +1236,16 @@ class PlannerBoard(ctk.CTkFrame):
         model.keep_roster_techs(task, self._d_roster)
 
     def _d_set_team_of(self, task, team):
-        """Move a card to a team; a general-backlog team means unplanned."""
+        """Move a card to a team; general-backlog teams keep their dates."""
         result = model.set_value(task, "team", team, self._d_vocab())
         if not result.ok:
             return result
         self._d_keep_team_techs(task)
-        if team in self._d_general:
-            model.unplan(task)
+        if self._d_is_general_task(task):
+            task["team_backlog"] = False
+            model.restore_original_plan(task)
+        elif model.in_team_backlog(task):
+            model.restore_original_plan(task)
         self._d_place_last(task)
         return result
 
@@ -1091,6 +1294,8 @@ class PlannerBoard(ctk.CTkFrame):
             result = self._d_set_team_of(task, raw)
         else:
             result = model.set_value(task, attr, raw, self._d_vocab())
+            if result.ok and attr in ("start_date", "stop_date"):
+                task["team_backlog"] = False
             if result.ok and (task["team"], task["start_date"]) != before:
                 self._d_place_last(task)
         if result.ok:
@@ -1122,7 +1327,9 @@ class PlannerBoard(ctk.CTkFrame):
             elif action in ("day-", "day+"):
                 self._d_shift_card(task, -1 if action == "day-" else 1)
             elif action == "backlog":
-                model.unplan(task)
+                model.restore_original_plan(task)
+                task["team_backlog"] = True
+                task["day_ranks"] = {}
                 self._d_place_last(task)
             elif action == "revert":
                 model.revert(task)
@@ -1195,8 +1402,9 @@ class PlannerBoard(ctk.CTkFrame):
     def _d_attachment_pill(self, canvas, x, y, task):
         return board_paint.attachment_pill(self, canvas, x, y, task)
 
-    def _d_rail_card(self, x1, y1, width, height, task):
-        return board_paint.rail_card(self, x1, y1, width, height, task)
+    def _d_rail_card(self, x1, y1, width, height, task, dragging=False):
+        return board_paint.rail_card(self, x1, y1, width, height, task,
+                                     dragging=dragging)
 
     def _d_rail_hit(self, item):
         self._d_rail_hits.append(item)
@@ -1209,6 +1417,9 @@ class PlannerBoard(ctk.CTkFrame):
 
     def _d_rail_index_from_root(self, y_root):
         return board_input.rail_index_from_root(self, y_root)
+
+    def _d_rail_display_tasks(self):
+        return board_input.rail_display_order(self)
 
     def _d_rail_press(self, event):
         return board_input.rail_press(self, event)
@@ -1225,18 +1436,30 @@ class PlannerBoard(ctk.CTkFrame):
     def _d_rail_draw_overlay(self, x_root, y_root, task):
         return board_paint.rail_draw_overlay(self, x_root, y_root, task)
 
-    def _d_rail_insert(self, task, index):
-        """Drop onto the rail: general team, unplanned, at ``index``."""
-        was_in_rail = task["team"] in self._d_general
+    def _d_rail_insert(self, task, index, already_excluded=False):
+        """Drop onto the rail: general team/status, unplanned, at ``index``."""
+        if not self._d_general:
+            return
+        was_in_rail = self._d_is_general_task(task)
         if not was_in_rail:
-            if not self._d_general:
+            team = task.get("team")
+            team_after = (team if team in self._d_general
+                          else sorted(self._d_general)[0])
+            status_target = self._d_general_flow.get("rail", "")
+            status_after = status_target or str(task.get("ustatus") or "")
+            if status_after not in self._d_general_states:
                 return
-            model.set_value(task, "team", sorted(self._d_general)[0],
-                            self._d_vocab())
+            result = model.set_value(task, "team", team_after,
+                                     self._d_vocab())
+            if not result.ok:
+                return
             self._d_keep_team_techs(task)
-        model.unplan(task)
+            if status_target:
+                model.set_value(task, "ustatus", status_target, self._d_vocab())
+            model.restore_original_plan(task)
+        task["team_backlog"] = False
         tasks = self._d_rail_tasks()
-        if was_in_rail:
+        if was_in_rail and not already_excluded:
             current = next((i for i, item in enumerate(tasks) if item is task),
                            None)
             if current is not None and current < index:
@@ -1275,6 +1498,7 @@ class PlannerBoard(ctk.CTkFrame):
     def destroy(self):
         self._d_alive = False
         self._d_close_roster_editor()
+        board_input.cancel_day_pan(self)
         for job in (self._d_redraw_job, self._d_initial_redraw):
             if job is not None:
                 try:
@@ -1311,6 +1535,11 @@ class PlannerBoard(ctk.CTkFrame):
         height = self._d_canvas.winfo_height() if self._d_canvas else 600
         days = self._d_days()
         area = max(0, width - self._d_days_x() - 8)
+        if self._d_mode == "day":
+            hours = max(1.0, (self._d_day_range[1] - self._d_day_range[0]) / 60.0)
+            hour_w = max(self.D_DAY_MIN_HOUR,
+                         area / self.D_DAY_VISIBLE_HOURS)
+            return width, height, max(float(area), hour_w * hours)
         if len(days) == 1:
             minimum = float(self.D_DAY_MIN_SINGLE)
         elif self._d_density == "comfort":
@@ -1323,35 +1552,25 @@ class PlannerBoard(ctk.CTkFrame):
     def _d_cap(self):
         return self.D_DAY_CAP if self._d_mode == "day" else self.D_CAP
 
-    def _d_toggle_day_24h(self):
+    def _d_day_offset_for(self, width, day_w):
+        start, end = self._d_day_range
+        span = max(1, end - start)
+        target = (self.D_DAY_DEFAULT_START - start) / span * day_w
+        maxxoff = max(0, int(self._d_days_x() + day_w - width))
+        return max(0, min(int(round(target)), maxxoff))
+
+    def _d_day_default_xoffset(self):
         if self._d_mode != "day":
-            return
-        if self._d_day_24h:
-            outside = False
-            range_start, range_end = 360, 1080
-            for task in self.planner_tasks:
-                interval = model.card_day_interval(task, self._d_day, 0, 1440)
-                if interval is not None and (
-                        interval["start_min"] < range_start
-                        or interval["stop_min"] > range_end):
-                    outside = True
-                    break
-            if outside:
-                return
-            self._d_day_24h = False
-        else:
-            self._d_day_24h = True
-        self._d_day_range = (0, 1440) if self._d_day_24h else (360, 1080)
-        self._d_clear_day_drag()
-        self._d_update_mode_buttons()
-        self._d_redraw()
-        self._d_emit()
+            return 0
+        width, _height, day_w = self._d_geom()
+        return self._d_day_offset_for(width, day_w)
 
     def _d_day_card_h(self):
-        return 56
+        return (self.D_DAY_CARD_H if self._d_density == "compact"
+                else self.D_DAY_CARD_H_COMFORT)
 
     def _d_day_row_h(self):
-        return 62
+        return self._d_day_card_h() + 6
 
     def _d_day_hour_w(self):
         return self._d_geom()[2] / ((self._d_day_range[1] - self._d_day_range[0]) / 60.0)
@@ -1410,7 +1629,8 @@ class PlannerBoard(ctk.CTkFrame):
         orig_start, orig_stop = drag["orig_times"]
         range_start, range_end = self._d_day_range
         hour_w = self._d_day_hour_w()
-        raw_delta = (event_x - drag["x"]) / hour_w * 60.0
+        effective_x = event_x + (self._d_xoffset - drag.get("xoffset", self._d_xoffset))
+        raw_delta = (effective_x - drag["x"]) / hour_w * 60.0
         snap = model.TIME_SNAP_MIN
         same_day = (task.get("start_date") is not None
                     and task.get("start_date") == task.get("stop_date"))
@@ -1443,8 +1663,11 @@ class PlannerBoard(ctk.CTkFrame):
             stop = orig_stop
             preview = (start, range_end)
             span = (start, model.DAY_MINUTES)
+            start_text = model.minutes_time(start)
+            if task.get("start_date") != task.get("stop_date"):
+                start_text = f"{self._d_day_text(task.get('start_date'))} {start_text}"
             label = tr("planner.card.drag_start", "start {time}",
-                       time=model.minutes_time(start))
+                       time=start_text)
         elif kind == "stop":
             stop = int(round((orig_stop + raw_delta) / snap) * snap)
             stop = max(range_start + model.MIN_DURATION_MIN,
@@ -1452,8 +1675,11 @@ class PlannerBoard(ctk.CTkFrame):
             start = orig_start
             preview = (range_start, stop)
             span = (0, stop)
+            stop_text = model.minutes_time(stop)
+            if task.get("start_date") != task.get("stop_date"):
+                stop_text = f"{self._d_day_text(task.get('stop_date'))} {stop_text}"
             label = tr("planner.card.drag_stop", "stop {time}",
-                       time=model.minutes_time(stop))
+                       time=stop_text)
         else:
             return
         conflicts = self._d_day_conflicts_for(
@@ -1470,6 +1696,7 @@ class PlannerBoard(ctk.CTkFrame):
         self._d_redraw()
 
     def _d_clear_day_drag(self):
+        board_input.cancel_day_pan(self)
         self._d_day_drag = None
 
     def _d_commit_day_drag(self):
@@ -1539,7 +1766,8 @@ class PlannerBoard(ctk.CTkFrame):
         if value not in ("compact", "comfort") or self._d_density == value:
             return
         self._d_density = value
-        self._d_xoffset = 0
+        if self._d_mode != "day":
+            self._d_xoffset = 0
         self._d_offset = 0
         self._d_update_mode_buttons()
         self._d_redraw()
@@ -1549,7 +1777,7 @@ class PlannerBoard(ctk.CTkFrame):
         if self._d_mode == "day":
             if planned is None:
                 planned = task is None or task.get("start_date") is not None
-            return self.D_DAY_CARD_H if planned else self.D_CARD_H
+            return self._d_day_card_h() if planned else self.D_CARD_H
         return (self.D_CARD_H_COMFORT if self._d_density == "comfort"
                 else self.D_CARD_H)
 
@@ -1564,7 +1792,7 @@ class PlannerBoard(ctk.CTkFrame):
 
     def _d_scroll_step(self):
         if self._d_mode == "day":
-            return self.D_ROW_DAY
+            return self._d_day_row_h()
         return self._d_row_h_for_start(None)
 
     def _d_lane_height(self, placed, hidden):
@@ -1639,25 +1867,29 @@ class PlannerBoard(ctk.CTkFrame):
         if self._d_mode == "day":
             items = []
             for task in tasks:
-                if task.get("start_date") is None:
+                if model.in_team_backlog(task):
                     continue
                 interval = self._d_day_interval(task)
                 if interval is None:
                     continue
                 items.append((interval["start_min"], int(task["priority"]),
-                              task["order"], interval, task))
+                              card_order(task), interval, task))
             items.sort(key=lambda item: (item[0], item[1], item[2]))
-            row_ends: list[int] = []
+            hour_w = max(1.0, self._d_day_hour_w())
+            visual_min_span = (self.D_DAY_MIN_CARD_W + 4.0) / hour_w * 60.0
+            row_ends: list[float] = []
             tech_rows: dict[str, set[int]] = {}
             placed = []
             for _start, _prio, _order, interval, task in items:
+                visual_end = max(float(interval["stop_min"]),
+                                 interval["start_min"] + visual_min_span)
                 techs = [name for name in (task.get("techs") or [])
                          if name in self._d_roster.get(team, [])]
                 free = [index for index, end in enumerate(row_ends)
                         if end <= interval["start_min"]]
                 if not free:
                     row = len(row_ends)
-                    row_ends.append(interval["stop_min"])
+                    row_ends.append(visual_end)
                 else:
                     if len(techs) == 1:
                         prefs = tech_rows.get(techs[0], set())
@@ -1672,14 +1904,14 @@ class PlannerBoard(ctk.CTkFrame):
                                   if affinity(index) == best)
                     else:
                         row = free[-1]
-                    row_ends[row] = interval["stop_min"]
+                    row_ends[row] = visual_end
                 for name in techs:
                     tech_rows.setdefault(name, set()).add(row)
                 placed.append((task, row, 0))
             hidden = {}
             cap = self._d_cap()
             backlog = sorted(
-                [t for t in tasks if t.get("start_date") is None],
+                [t for t in tasks if model.in_team_backlog(t)],
                 key=lambda t: (t.get("rank", 0), t["order"]))
             for row, task in enumerate(backlog[:cap]):
                 placed.append((task, row, None))
@@ -1693,6 +1925,7 @@ class PlannerBoard(ctk.CTkFrame):
         for col, day in enumerate(days):
             bucket = sorted(
                 [t for t in tasks if t.get("start_date") is not None
+                 and not model.in_team_backlog(t)
                  and t["start_date"] <= day <= t.get("stop_date")],
                 key=lambda t: (model.day_rank(t, day), t["order"]))
             ghost_row = self._d_ghost_map.get((team, day))
@@ -1709,7 +1942,7 @@ class PlannerBoard(ctk.CTkFrame):
             for task in bucket[cap:]:
                 hidden.setdefault(day, []).append(task)
         backlog = sorted(
-            [t for t in tasks if t.get("start_date") is None],
+            [t for t in tasks if model.in_team_backlog(t)],
             key=lambda t: (t.get("rank", 0), t["order"]))
         for row, task in enumerate(backlog[:cap]):
             placed.append((task, row, None))
@@ -1720,7 +1953,8 @@ class PlannerBoard(ctk.CTkFrame):
     def _d_offview_tasks(self):
         days = self._d_days()
         out = [t for t in self._d_visible()
-               if model.offview_reason(t, days)]
+               if not model.in_team_backlog(t)
+               and model.offview_reason(t, days)]
         return sorted(out, key=lambda t: (t["start_date"], t["order"]))
 
     def _d_hit(self, item):
@@ -1749,7 +1983,7 @@ class PlannerBoard(ctk.CTkFrame):
         days = self._d_days()
         hours = 0
         for task in items:
-            if task.get("start_date") is None:
+            if model.in_team_backlog(task):
                 hours += 4
                 continue
             span = model.view_span(task, days)
@@ -1831,11 +2065,15 @@ class PlannerBoard(ctk.CTkFrame):
     def _d_ranked_bucket(self, tasks, team, day):
         if day is None:
             items = [t for t in tasks
-                     if t["team"] == team and t.get("start_date") is None]
+                     if t["team"] == team and model.in_team_backlog(t)
+                     and not self._d_is_general_task(t)]
             return sorted(items, key=lambda t: (t.get("rank", 0), t["order"]))
         items = [t for t in tasks
-                 if t["team"] == team and t.get("start_date") is not None
-                 and t["start_date"] <= day <= t.get("stop_date")]
+                 if t["team"] == team
+                 and t.get("start_date") is not None
+                 and not model.in_team_backlog(t)
+                 and t["start_date"] <= day <= t.get("stop_date")
+                 and not self._d_is_general_task(t)]
         return sorted(items, key=lambda t: (model.day_rank(t, day), t["order"]))
 
     def _d_bucket(self, team, start):
@@ -1866,7 +2104,80 @@ class PlannerBoard(ctk.CTkFrame):
                 return index
         return None
 
-    def _d_plan_meta(self, task, target_day, grab_day, offset_days=0):
+    def _d_preview_team_change(self, task, team):
+        """Preview moving the whole card to ``team`` without changing dates."""
+        tasks = self._d_clone_tasks()
+        worker = next(t for t in tasks if t["id"] == task["id"])
+        old_team = task["team"]
+        if team == old_team:
+            return tasks, None
+        start, stop = task.get("start_date"), task.get("stop_date")
+        old_days = []
+        old_rows = {}
+        if start is not None and stop is not None:
+            day = start
+            while day <= stop:
+                old_days.append(day)
+                ordinal = self._d_task_ordinal(
+                    self.planner_tasks, task, old_team, day)
+                old_rows[day] = ordinal if ordinal is not None else 0
+                day += timedelta(days=1)
+        worker["team"] = team
+        worker["day_ranks"] = {}
+        if start is None or stop is None:
+            bucket = [t for t in self._d_ranked_bucket(tasks, team, None)
+                      if t["id"] != worker["id"]]
+            bucket.append(worker)
+            self._d_renumber(tasks, team, None, bucket)
+        else:
+            day = start
+            while day <= stop:
+                bucket = [t for t in self._d_ranked_bucket(tasks, team, day)
+                          if t["id"] != worker["id"]]
+                bucket.append(worker)
+                self._d_renumber(tasks, team, day, bucket)
+                day += timedelta(days=1)
+        ghosts = [(task["id"], old_team, day, old_rows[day], "(old)")
+                  for day in old_days]
+        info = {
+            "kind": "move-team", "task_id": task["id"], "team": team,
+            "day": self._d_day if self._d_mode == "day" else None,
+            "anchor_day": None, "anchor_row": None, "index": 0, "delta": 0,
+            "grab_day": None, "old_team": old_team,
+            "old_start": start, "old_stop": stop, "old_rows": old_rows,
+            "ghosts": ghosts,
+            "span_days": ((stop - start).days + 1
+                          if start is not None and stop is not None else 1),
+        }
+        return tasks, info
+
+    def _d_apply_team_move(self, task, team):
+        """Commit a vertical team-lane move for the card (and selection)."""
+        tasks, info = self._d_preview_team_change(task, team)
+        if info is None:
+            self._d_preview_tasks = None
+            self._d_preview_info = None
+            self._d_ghost_map = {}
+            self._d_layouts = None
+            self._d_redraw()
+            return
+        self._d_commit_preview(tasks)
+        others = [t for t in self._d_selected_tasks()
+                  if t is not task and task["id"] in self._d_selection]
+        for other in others:
+            other["team"] = team
+            other["day_ranks"] = {}
+            self._d_place_last(other)
+            self._d_keep_team_techs(other)
+            model.refresh_state(other)
+        self._d_preview_tasks = None
+        self._d_preview_info = None
+        self._d_ghost_map = {}
+        self._d_layouts = None
+        self._d_changed()
+
+    def _d_plan_meta(self, task, target_day, grab_day, offset_days=0,
+                     allow_outside_week=False):
         """Dates, anchor day and delta for moving ``task`` to ``target_day``."""
         old_start, old_stop = task.get("start_date"), task.get("stop_date")
         if target_day is None:
@@ -1880,10 +2191,11 @@ class PlannerBoard(ctk.CTkFrame):
                 days=max(0, min(offset_days, (old_stop - old_start).days)))
         raw_delta = (target_day - grab_day).days
         days = self._d_days()
-        if days and target_day in days:
+        if days and target_day in days and not allow_outside_week:
             min_delta = (days[0] - old_start).days
             max_delta = (days[-1] - old_stop).days
-            delta = 0 if max_delta < min_delta else max(min_delta, min(max_delta, raw_delta))
+            delta = (0 if max_delta < min_delta
+                     else max(min_delta, min(max_delta, raw_delta)))
         else:
             delta = raw_delta
         start = old_start + timedelta(days=delta)
@@ -1896,10 +2208,33 @@ class PlannerBoard(ctk.CTkFrame):
             task, day, None, offset_days)
         return start, stop
 
+    def _d_backlog_place_plan(self, day, drop_x):
+        """Default dates/times when placing a backlog card on a day."""
+        if self._d_mode == "day":
+            range_start, range_end = self._d_day_range
+            if drop_x is None:
+                start_min = self.D_DAY_DEFAULT_START
+            else:
+                start_min = self._d_day_minutes_at_x(drop_x, snap=True)
+            max_start = max(range_start, range_end - 120)
+            start_min = max(range_start, min(max_start, start_min))
+            stop_min = min(range_end, start_min + 120)
+            return (day, day, model.minutes_time(start_min),
+                    model.minutes_time(stop_min))
+        return day, day, "07:00", "17:00"
+
     def _d_preview_move(self, task, team, day, index, offset_days=0,
-                        grab_day=None, already_excluded=True):
+                        grab_day=None, already_excluded=True,
+                        from_general=False, start_on_drop_day=False,
+                        drop_x=None):
         tasks = self._d_clone_tasks()
         worker = next(t for t in tasks if t["id"] == task["id"])
+        if from_general:
+            key = "team_backlog" if day is None else "day"
+            status = self._d_general_flow.get(key, "")
+            if status:
+                model.set_value(worker, "ustatus", status, self._d_vocab())
+        from_backlog = from_general or start_on_drop_day
         old_team = task["team"]
         old_start, old_stop = task.get("start_date"), task.get("stop_date")
         old_days = []
@@ -1919,7 +2254,9 @@ class PlannerBoard(ctk.CTkFrame):
                     index -= 1
         if day is None:
             worker["team"] = team
-            worker["start_date"] = worker["stop_date"] = None
+            worker["team_backlog"] = True
+            if not from_general and not model.in_team_backlog(task):
+                model.restore_original_plan(worker)
             worker["day_ranks"] = {}
             model.refresh_state(worker)
             bucket = [t for t in self._d_ranked_bucket(tasks, team, None)
@@ -1927,8 +2264,9 @@ class PlannerBoard(ctk.CTkFrame):
             idx = max(0, min(index, len(bucket)))
             bucket.insert(idx, worker)
             self._d_renumber(tasks, team, None, bucket)
-            ghosts = [(task["id"], old_team, d, old_rows[d], "(old)")
-                      for d in old_days]
+            ghosts = ([] if model.in_team_backlog(task) else
+                      [(task["id"], old_team, d, old_rows[d], "(old)")
+                       for d in old_days])
             info = {"kind": "backlog", "task_id": task["id"],
                     "team": team, "day": None, "anchor_day": None,
                     "anchor_row": None, "index": idx, "delta": 0,
@@ -1936,11 +2274,23 @@ class PlannerBoard(ctk.CTkFrame):
                     "old_stop": old_stop, "old_rows": old_rows,
                     "ghosts": ghosts, "span_days": 1}
             return tasks, info
-        new_start, new_stop, delta, anchor_day, grab_day = self._d_plan_meta(
-            task, day, grab_day, offset_days)
+        if from_backlog:
+            new_start, new_stop, start_time, stop_time = (
+                self._d_backlog_place_plan(day, drop_x))
+            delta = ((day - old_start).days if old_start is not None else 0)
+            anchor_day = day
+            grab_day = grab_day or day
+        else:
+            new_start, new_stop, delta, anchor_day, grab_day = (
+                self._d_plan_meta(task, day, grab_day, offset_days))
+            start_time = worker.get("start_time")
+            stop_time = worker.get("stop_time")
         worker["team"] = team
+        worker["team_backlog"] = False
         worker["start_date"], worker["stop_date"] = new_start, new_stop
-        if old_start is not None and team == old_team and delta == 0:
+        worker["start_time"], worker["stop_time"] = start_time, stop_time
+        if (old_start is not None and team == old_team and delta == 0
+                and not task.get("team_backlog") and not from_backlog):
             worker["day_ranks"] = dict(task.get("day_ranks") or {})
             model.refresh_state(worker)
             bucket = [t for t in self._d_ranked_bucket(tasks, team, anchor_day)
@@ -2100,14 +2450,20 @@ class PlannerBoard(ctk.CTkFrame):
             real = by_id.get(preview["id"])
             if real is None:
                 continue
-            old_key = (real["team"], real.get("start_date"), real.get("stop_date"))
+            old_key = (real["team"], real.get("start_date"),
+                       real.get("stop_date"), real.get("start_time"),
+                       real.get("stop_time"))
             new_key = (preview["team"], preview.get("start_date"),
-                       preview.get("stop_date"))
+                       preview.get("stop_date"), preview.get("start_time"),
+                       preview.get("stop_time"))
             real["team"] = preview["team"]
             real["start_date"] = preview.get("start_date")
             real["stop_date"] = preview.get("stop_date")
+            real["start_time"] = preview.get("start_time", real.get("start_time"))
+            real["stop_time"] = preview.get("stop_time", real.get("stop_time"))
             real["rank"] = preview.get("rank", 0)
             real["day_ranks"] = dict(preview.get("day_ranks") or {})
+            real["team_backlog"] = bool(preview.get("team_backlog"))
             if old_key != new_key:
                 self._d_keep_team_techs(real)
                 model.refresh_state(real)
@@ -2181,14 +2537,20 @@ class PlannerBoard(ctk.CTkFrame):
         return team, day, index
 
     def _d_draw_drop_preview(self, x, y, task, offset_days=0, grab_day=None,
-                             already_excluded=True):
+                             already_excluded=True, from_general=False,
+                             start_on_drop_day=False):
         target = self._d_drop_target(x, y, task, offset_days, grab_day)
         if target is None:
             self._d_clear_preview()
             return False
         team, day, index = target
         tasks, info = self._d_preview_move(
-            task, team, day, index, offset_days, grab_day, already_excluded)
+            task, team, day, index, offset_days, grab_day, already_excluded,
+            from_general=from_general, start_on_drop_day=start_on_drop_day,
+            drop_x=x)
+        if (from_general or start_on_drop_day) and info is not None:
+            info["ghosts"] = []
+            info["old_rows"] = {}
         self._d_preview_tasks = tasks
         self._d_preview_info = info
         self._d_layouts = None
@@ -2239,11 +2601,15 @@ class PlannerBoard(ctk.CTkFrame):
         return board_input.release(self, event)
 
     def _d_apply_drop(self, task, team, day, index, offset_days=0,
-                      already_excluded=False, grab_day=None):
+                      already_excluded=False, grab_day=None,
+                      from_general=False, start_on_drop_day=False,
+                      drop_x=None):
         """Drop a card (and the rest of the selection) on a lane/day cell."""
         old_start = task.get("start_date")
         tasks, info = self._d_preview_move(
-            task, team, day, index, offset_days, grab_day, already_excluded)
+            task, team, day, index, offset_days, grab_day, already_excluded,
+            from_general=from_general, start_on_drop_day=start_on_drop_day,
+            drop_x=drop_x)
         by_id = {t["id"]: t for t in tasks}
         worker = by_id[task["id"]]
         start = worker.get("start_date")
@@ -2255,13 +2621,28 @@ class PlannerBoard(ctk.CTkFrame):
             other["team"] = team
             self._d_keep_team_techs(other)
             if day is None:
-                model.unplan(other)
-            elif delta is not None and other.get("start_date") is not None:
-                model.move_dates(other, delta)
+                if not from_general and not model.in_team_backlog(other):
+                    model.restore_original_plan(other)
+                other["team_backlog"] = True
+                other["day_ranks"] = {}
             else:
-                model.plan_on(other, day)
+                other["team_backlog"] = False
+                if from_general or start_on_drop_day:
+                    other["start_date"] = worker.get("start_date")
+                    other["stop_date"] = worker.get("stop_date")
+                    other["start_time"] = worker.get("start_time")
+                    other["stop_time"] = worker.get("stop_time")
+                elif delta is not None and other.get("start_date") is not None:
+                    model.move_dates(other, delta)
+                else:
+                    model.plan_on(other, day)
             self._d_place_last(other)
             model.refresh_state(other)
+        if from_general:
+            key = "team_backlog" if day is None else "day"
+            status = self._d_general_flow.get(key, "")
+            if status:
+                model.set_value(task, "ustatus", status, self._d_vocab())
         self._d_preview_tasks = None
         self._d_preview_info = None
         self._d_ghost_map = {}
@@ -2282,6 +2663,9 @@ class PlannerBoard(ctk.CTkFrame):
 
     def _d_wheel(self, event):
         return board_input.wheel(self, event)
+
+    def _d_wheel_x(self, event):
+        return board_input.wheel_x(self, event)
 
     def _d_scroll(self, *args):
         return board_input.scroll(self, *args)
