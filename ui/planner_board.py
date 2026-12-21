@@ -965,6 +965,7 @@ class PlannerBoard(ctk.CTkFrame):
                 for task in self.planner_tasks
                 if task.get("start_date") is not None
                 and task.get("stop_date") is not None
+                and not self._d_is_general_task(task)
                 and not model.in_team_backlog(task)]
 
     def _d_hidden_day_count(self) -> int:
@@ -1006,6 +1007,12 @@ class PlannerBoard(ctk.CTkFrame):
             command=self._d_discard_all,
             state="normal" if dirty else "disabled",
             foreground=P["conflict"] if dirty else P["faint"])
+        total = len(self.planner_tasks)
+        menu.add_command(
+            label=tr("planner.clear_planner", "Clear planner"),
+            command=self._d_clear_planner,
+            state="normal" if total else "disabled",
+            foreground=P["conflict"] if total else P["faint"])
         try:
             x = self._d_actions_btn.winfo_rootx()
             y = (self._d_actions_btn.winfo_rooty()
@@ -1151,6 +1158,39 @@ class PlannerBoard(ctk.CTkFrame):
 
     def _ask_confirm(self, title: str, message: str) -> bool:
         return messagebox.askyesno(title, message, parent=self)
+
+    def _d_clear_planner(self):
+        total = len(self.planner_tasks)
+        if not total:
+            return
+        if not self._confirm(
+                tr("planner.clear.title", "Clear planner"),
+                tr("planner.clear.confirm",
+                   "Remove all {count} card(s) from the board? This cannot be "
+                   "undone.", count=total)):
+            return
+        board_input.cancel_day_pan(self)
+        self._d_close_roster_editor()
+        self._d_drag = None
+        self._d_day_drag = None
+        self._d_preview_tasks = None
+        self._d_preview_info = None
+        self._d_ghost_map = {}
+        self._d_rail_preview_id = None
+        self._d_rail_preview_index = None
+        self._d_rail_preview_hidden = False
+        self._d_rail_overlay = []
+        self._d_tech_pin = None
+        self._d_tech_hover = None
+        self.planner_tasks = []
+        self._d_selection = []
+        self._d_selected = None
+        self._filters.clear()
+        if hasattr(self, "_d_search_var"):
+            self._d_search_var.set("")
+        self._d_refresh_filter_menus()
+        self._d_render_detail()
+        self._d_changed()
 
     def _d_discard_all(self):
         dirty = self.dirty_tasks()

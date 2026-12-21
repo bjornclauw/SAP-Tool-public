@@ -122,8 +122,6 @@ def load_state(path: Path | str,
         backup = _backup_copy(path, f"v{version}.bak")
 
     tasks = model.normalise_tasks(data.get("tasks"))
-    if not tasks:
-        return _seed(seed_factory, problem, backup)
     general = data.get("general_workplaces")
     if not isinstance(general, list):
         general = list(DEFAULT_GENERAL)
@@ -133,6 +131,14 @@ def load_state(path: Path | str,
     general_status_flow = _normalise_flow(data.get("general_status_flow"))
     ui = data.get("ui")
     technicians = model.roster_for_cards(tasks, data.get("technicians"))
+    if not tasks:
+        if data.get("cleared") is True:
+            return LoadResult([], [str(team) for team in general],
+                              ui if isinstance(ui, dict) else {}, "file",
+                              problem, backup, technicians,
+                              [str(value) for value in general_statuses],
+                              general_status_flow)
+        return _seed(seed_factory, problem, backup)
     return LoadResult(tasks, [str(team) for team in general],
                       ui if isinstance(ui, dict) else {}, "file", problem, backup,
                       technicians,
@@ -156,6 +162,7 @@ def save_state(path: Path | str, tasks: Iterable[dict],
     payload = {
         "version": STORE_VERSION,
         "saved_at": datetime.now().isoformat(timespec="seconds"),
+        "cleared": not task_list,
         "general_workplaces": sorted(str(team) for team in general_workplaces),
         "general_ustatus": sorted(str(value) for value in statuses),
         "general_status_flow": flow,

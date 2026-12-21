@@ -1,5 +1,10 @@
 # SAP Work Order Tool
 
+## 2026.12.21.2 — 2026-12-21
+
+- Planner actions menu now includes Clear planner with a confirmation step; clearing removes all cards and keeps the planner empty on the next open. Discard all also requires confirmation.
+- Planner timeline day/week highlights and hidden-day counts no longer include cards sitting in the general or team backlog.
+
 ## 2026.12.21.1 — 2026-12-21
 
 - Planner now fits laptop screens, scrolls Week columns horizontally, marks cards continuing beyond the visible days, and keeps Saturday and Sunday available.
