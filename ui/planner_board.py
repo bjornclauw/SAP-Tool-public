@@ -302,6 +302,10 @@ class PlannerBoard(ctk.CTkFrame):
     def _d_all_teams(self):
         present = {task["team"] for task in self.planner_tasks
                    if not self._d_is_general_task(task)}
+        if not present:
+            # All cards parked in the general rail: keep their team lanes as
+            # drop targets so a card can still be dragged back onto the board.
+            present = {task["team"] for task in self.planner_tasks}
         ordered = [team for team in PLANNER_TEAMS if team in present]
         ordered += sorted(present - set(ordered))
         return ordered

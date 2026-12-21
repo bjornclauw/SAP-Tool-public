@@ -298,15 +298,18 @@ def rail_draw_overlay(board, x_root, y_root, task):
     except Exception:
         return
     width = max(canvas.winfo_width(), 20)
+    height = max(canvas.winfo_height(), 20)
     index = board._d_rail_index_at_y(y)
     line_y = max(board.D_RAIL_HEADER + 3,
                  board.D_RAIL_HEADER + 6 + index * board.D_RAIL_SLOT
                  - board._d_rail_offset - 3)
+    line_y = min(max(board.D_RAIL_HEADER + 3, height - 3), line_y)
     board._d_rail_overlay.append(canvas.create_line(
         6, line_y, width - 12, line_y, fill=P["accent"], width=3))
     ghost_w = max(120, width - 24)
     gx = max(4, min(x + 10, width - ghost_w - 4))
-    gy = max(board.D_RAIL_HEADER + 2, y + 8)
+    max_gy = max(board.D_RAIL_HEADER + 2, height - 40)
+    gy = max(board.D_RAIL_HEADER + 2, min(max_gy, y + 8))
     board._d_rail_overlay.append(board._d_round_on(
         canvas, gx, gy, gx + ghost_w, gy + 36, 7, fill="#ffffff",
         outline=P["accent"], width=2))

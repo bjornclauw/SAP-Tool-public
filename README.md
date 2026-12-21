@@ -1,5 +1,12 @@
 # SAP Work Order Tool
 
+## 2026.12.21.4 — 2026-12-21
+
+- Dragging a multi-selection onto the Planner general backlog rail now moves every selected card, not only the dragged card.
+- Pressing Escape during a Planner Day-view drag now cancels the complete drag state and leftovers.
+- Planner keeps team lanes available when every card is parked in the general backlog, so cards can be dragged from the rail back onto the board.
+- Dragging between the Planner general backlog rail and the board now auto-scrolls both surfaces near their edges (including past the app window), keeps the drop overlay clamped to the rail, and clears the rail drop indicator when returning to the board.
+
 ## 2026.12.21.3 — 2026-12-21
 
 - Planner general backlog cards now stay clipped beneath the rail header while scrolling.
