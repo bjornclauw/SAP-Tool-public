@@ -149,8 +149,10 @@ def rail_card(board, x1, y1, width, height, task, dragging=False):
                        anchor="nw", fill=LIGHT_MUTED,
                        font=("Segoe UI", 8))
     board._d_attachment_pill(canvas, x1 + width - 34, y1 + 40, task)
-    board._d_rail_hit((x1, y1, x1 + width, y1 + height,
-                      "card", task["id"]))
+    hit_top = max(y1, board.D_RAIL_HEADER)
+    if hit_top < y1 + height:
+        board._d_rail_hit((x1, hit_top, x1 + width, y1 + height,
+                          "card", task["id"]))
 
 def rail_ghost_card(board, canvas, x1, y1, width, height, task):
     """Muted placeholder left in the rail while the card is dragged to board."""
@@ -198,26 +200,6 @@ def rail_redraw(board):
         return
 
     header_h = board.D_RAIL_HEADER
-    canvas.create_rectangle(0, 0, width, header_h,
-                            fill=P["rail_head"], outline="")
-    canvas.create_line(0, header_h, width, header_h,
-                       fill=P["rail_border"])
-    canvas.create_text(10, 16, text="\u25c0", anchor="nw",
-                       fill=P["rail_label"], font=("Segoe UI", 10, "bold"))
-    canvas.create_text(30, 12, text=tr("planner.rail.title",
-                                       "General backlog"),
-                       anchor="nw", fill=P["rail_text"],
-                       font=("Segoe UI", 11, "bold"))
-    canvas.create_text(30, 31, text=tr("planner.rail.count", "{count} cards",
-                                       count=len(tasks)),
-                       anchor="nw", fill=P["rail_count"],
-                       font=("Segoe UI", 8))
-    canvas.create_text(width - 16, 16, text="\u00b7\u00b7\u00b7",
-                       anchor="ne", fill=P["rail_label"],
-                       font=("Segoe UI", 12, "bold"))
-    board._d_rail_hit((0, 0, 28, header_h, "toggle", None))
-    board._d_rail_hit((width - 34, 0, width, header_h, "settings", None))
-
     slot = board.D_RAIL_SLOT
     card_h = board.D_RAIL_CARD_H
     view = max(1, height - header_h)
@@ -260,13 +242,35 @@ def rail_redraw(board):
         entries = list(enumerate(display_tasks))
     for index, task in entries:
         y1 = header_h + 6 + index * slot - board._d_rail_offset
-        if y1 + card_h < header_h or y1 > height:
+        if y1 + card_h <= header_h or y1 >= height:
             continue
         if preview_hidden and task["id"] == preview_id:
             rail_ghost_card(board, canvas, 6, y1, width - 18, card_h, task)
             continue
         board._d_rail_card(6, y1, width - 18, card_h, task,
                            dragging=task["id"] == preview_id)
+
+    # Header last: scrolling cards must disappear underneath it, never over it.
+    canvas.create_rectangle(0, 0, width, header_h,
+                            fill=P["rail_head"], outline="")
+    canvas.create_line(0, header_h, width, header_h,
+                       fill=P["rail_border"])
+    canvas.create_text(10, 16, text="\u25c0", anchor="nw",
+                       fill=P["rail_label"], font=("Segoe UI", 10, "bold"))
+    canvas.create_text(30, 12, text=tr("planner.rail.title",
+                                       "General backlog"),
+                       anchor="nw", fill=P["rail_text"],
+                       font=("Segoe UI", 11, "bold"))
+    canvas.create_text(30, 31, text=tr("planner.rail.count", "{count} cards",
+                                       count=len(tasks)),
+                       anchor="nw", fill=P["rail_count"],
+                       font=("Segoe UI", 8))
+    canvas.create_text(width - 16, 16, text="\u00b7\u00b7\u00b7",
+                       anchor="ne", fill=P["rail_label"],
+                       font=("Segoe UI", 12, "bold"))
+    board._d_rail_hit((0, 0, 28, header_h, "toggle", None))
+    board._d_rail_hit((width - 34, 0, width, header_h, "settings", None))
+
     if board._d_rail_maxoff:
         first = board._d_rail_offset / board._d_rail_maxoff
         last = min(1.0, first + view / max(1, content_h))
@@ -295,8 +299,9 @@ def rail_draw_overlay(board, x_root, y_root, task):
         return
     width = max(canvas.winfo_width(), 20)
     index = board._d_rail_index_at_y(y)
-    line_y = (board.D_RAIL_HEADER + 6 + index * board.D_RAIL_SLOT
-              - board._d_rail_offset - 3)
+    line_y = max(board.D_RAIL_HEADER + 3,
+                 board.D_RAIL_HEADER + 6 + index * board.D_RAIL_SLOT
+                 - board._d_rail_offset - 3)
     board._d_rail_overlay.append(canvas.create_line(
         6, line_y, width - 12, line_y, fill=P["accent"], width=3))
     ghost_w = max(120, width - 24)
@@ -661,8 +666,10 @@ def day_timeline_card(board, x1, y1, x2, y2, task, interval, *,
     else:
         fill, outline, width = "#ffffff", P["card_border"], 1
     if halo_color:
-        board._d_round(x1 - 3, y1 - 3, x2 + 3, y2 + 3, 8, fill="",
-                       outline=halo_color, width=3)
+        # Filled ring behind the card: a thick polygon outline leaves notches
+        # on fractional x coordinates (card borders landing on hour marks).
+        board._d_round(x1 - 3, y1 - 3, x2 + 3, y2 + 3, 9, fill=halo_color,
+                       outline="")
     board._d_round(x1, y1, x2, y2, 6, fill=fill, outline=outline, width=width)
     board._d_hit((x1, y1, x2, y2, "card", task["id"]))
     clipped_left = interval["clipped_left"]

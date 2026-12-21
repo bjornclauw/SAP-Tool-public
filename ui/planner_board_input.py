@@ -84,7 +84,95 @@ def rail_index_from_root(board, y_root):
     except Exception:
         return 0
 
+RAIL_SCROLL_TICK_MS = 30
+RAIL_SCROLL_ZONE = 32
+RAIL_SCROLL_STEP = 24
+
+
+def cancel_rail_scroll(board):
+    job = getattr(board, "_d_rail_scroll_job", None)
+    if job is not None:
+        try:
+            board.after_cancel(job)
+        except Exception:
+            pass
+    board._d_rail_scroll_job = None
+    board._d_rail_scroll_state = None
+
+
+def _board_left(board):
+    canvas = getattr(board, "_d_canvas", None)
+    if canvas is None:
+        return None
+    try:
+        return canvas.winfo_rootx()
+    except Exception:
+        return None
+
+
+def _rail_scroll_direction(board, y_root):
+    canvas = getattr(board, "_d_rail_canvas", None)
+    if canvas is None or not getattr(board, "_d_rail_open", False):
+        return 0
+    try:
+        top = canvas.winfo_rooty() + board.D_RAIL_HEADER
+        bottom = canvas.winfo_rooty() + canvas.winfo_height()
+    except Exception:
+        return 0
+    if y_root <= top + RAIL_SCROLL_ZONE:
+        return -1
+    if y_root >= bottom - RAIL_SCROLL_ZONE:
+        return 1
+    return 0
+
+
+def _schedule_rail_scroll(board, task, y_root, direction):
+    board._d_rail_scroll_state = {
+        "task_id": task["id"], "y_root": y_root, "dir": direction}
+    if not direction:
+        job = getattr(board, "_d_rail_scroll_job", None)
+        if job is not None:
+            try:
+                board.after_cancel(job)
+            except Exception:
+                pass
+        board._d_rail_scroll_job = None
+        return
+    if getattr(board, "_d_rail_scroll_job", None) is None:
+        board._d_rail_scroll_job = board.after(
+            RAIL_SCROLL_TICK_MS, lambda: _rail_scroll_tick(board))
+
+
+def _rail_scroll_tick(board):
+    board._d_rail_scroll_job = None
+    state = getattr(board, "_d_rail_scroll_state", None)
+    drag = board._d_drag
+    if not state or not drag or drag.get("kind") != "rail":
+        board._d_rail_scroll_state = None
+        return
+    direction = int(state.get("dir") or 0)
+    if not direction:
+        board._d_rail_scroll_state = None
+        return
+    before = board._d_rail_offset
+    board._d_rail_offset = max(
+        0, min(board._d_rail_maxoff, before + direction * RAIL_SCROLL_STEP))
+    if board._d_rail_offset == before:
+        board._d_rail_scroll_state = None
+        return
+    task = board._d_task(state.get("task_id"))
+    if task is not None:
+        target = _rail_preview_target(board, task, state.get("y_root"))
+        board._d_rail_preview_id = task["id"]
+        board._d_rail_preview_index = target
+        board._d_rail_preview_hidden = False
+    board._d_rail_redraw()
+    board._d_rail_scroll_job = board.after(
+        RAIL_SCROLL_TICK_MS, lambda: _rail_scroll_tick(board))
+
+
 def rail_press(board, event):
+    cancel_rail_scroll(board)
     _clear_rail_preview(board)
     kind, data = board._d_rail_at(event.x, event.y)
     if kind == "toggle":
@@ -145,6 +233,8 @@ def rail_motion(board, event):
         return
     rel = board._d_canvas_rel(event.x_root, event.y_root)
     if rel is not None:
+        drag["zone"] = "board"
+        cancel_rail_scroll(board)
         rail_tasks = board._d_rail_tasks()
         current = next((i for i, item in enumerate(rail_tasks)
                         if item["id"] == task["id"]), None)
@@ -159,27 +249,39 @@ def rail_motion(board, event):
             board._d_redraw()
         return
     board._d_clear_board_ghost()
+    board_left = _board_left(board)
+    if (board._d_rail_open
+            and (board_left is None or event.x_root < board_left)):
+        drag["zone"] = "rail"
+    elif drag.get("zone", "rail") == "board":
+        # Outside the app while dragging over the board: keep the last board
+        # preview visible instead of snapping the card back into the rail.
+        cancel_rail_scroll(board)
+        board._d_rail_clear_overlay()
+        return
+    else:
+        drag["zone"] = "rail"
     had_preview = (board._d_preview_tasks is not None
                    or board._d_preview_info is not None)
     board._d_clear_preview()
     if had_preview:
         board._d_redraw()
-    if (board._d_rail_open
-            and board._d_over_rail(event.x_root, event.y_root)):
-        target = _rail_preview_target(board, task, event.y_root)
-        _set_rail_preview(board, task["id"], target, hidden=False)
-        board._d_rail_clear_overlay()
-    else:
-        _clear_rail_preview(board)
-        board._d_rail_clear_overlay()
+    target = _rail_preview_target(board, task, event.y_root)
+    _set_rail_preview(board, task["id"], target, hidden=False)
+    board._d_rail_clear_overlay()
+    direction = _rail_scroll_direction(board, event.y_root)
+    _schedule_rail_scroll(board, task, event.y_root, direction)
 
 def rail_release(board, event):
     drag = board._d_drag
     if not drag or drag.get("kind") != "rail":
         return
     task = board._d_task(drag["id"])
-    over_rail = bool(task is not None and drag["moved"]
-                     and board._d_over_rail(event.x_root, event.y_root))
+    rel = board._d_canvas_rel(event.x_root, event.y_root)
+    board_left = _board_left(board)
+    over_rail = bool(task is not None and drag["moved"] and rel is None
+                     and board._d_rail_open
+                     and (board_left is None or event.x_root < board_left))
     drop_index = None
     if over_rail:
         canvas = getattr(board, "_d_rail_canvas", None)
@@ -189,6 +291,7 @@ def rail_release(board, event):
                     board, event.y_root - canvas.winfo_rooty(), task["id"])
             except Exception:
                 drop_index = 0
+    cancel_rail_scroll(board)
     board._d_drag = None
     _clear_rail_preview(board)
     board._d_rail_clear_overlay()
@@ -199,7 +302,6 @@ def rail_release(board, event):
     if over_rail and drop_index is not None:
         board._d_rail_insert(task, drop_index, already_excluded=True)
         return
-    rel = board._d_canvas_rel(event.x_root, event.y_root)
     if rel is not None:
         target = board._d_drop_target(rel[0], rel[1], task)
         if target is not None:
@@ -373,6 +475,131 @@ def _day_pan_tick(board):
         DAY_PAN_TICK_MS, lambda: _day_pan_tick(board))
 
 
+BOARD_SCROLL_TICK_MS = 30
+BOARD_SCROLL_ZONE = 30
+BOARD_SCROLL_STEP = 24
+DAY_BACKLOG_SNAP = 24
+
+
+def cancel_board_scroll(board):
+    job = getattr(board, "_d_board_scroll_job", None)
+    if job is not None:
+        try:
+            board.after_cancel(job)
+        except Exception:
+            pass
+    board._d_board_scroll_job = None
+    board._d_board_scroll_state = None
+
+
+def _board_point(board, x, y):
+    """Clamp a pointer to the visible drop area so leaving the app keeps a target."""
+    canvas = getattr(board, "_d_canvas", None)
+    if canvas is None:
+        return x, y
+    try:
+        width = max(1, canvas.winfo_width())
+        height = max(1, canvas.winfo_height())
+    except Exception:
+        return x, y
+    gutter = board._d_gutter()
+    days = board._d_days()
+    day_w = board._d_geom()[2]
+    right = board._d_days_x() - board._d_xoffset + day_w * len(days) - 1
+    cx = max(gutter + 1, min(width - 1, int(right),
+                             int(round(x))))
+    top = board.D_HEADER + 1
+    bottom = height - 1
+    spans = board._d_lanes()[0]
+    if spans:
+        min_y = max(top, int(spans[0][1]) + 1)
+        max_y = min(bottom, int(spans[-1][1] + spans[-1][2]) - 1)
+        if min_y <= max_y:
+            cy = max(min_y, min(max_y, int(round(y))))
+        else:
+            cy = max(top, min(bottom, int(round(y))))
+    else:
+        cy = max(top, min(bottom, int(round(y))))
+    return cx, cy
+
+
+def _day_team_backlog_zone(board, x):
+    """True only once a Day-view drag is a little way into the backlog column."""
+    return x < board._d_days_x() - DAY_BACKLOG_SNAP
+
+
+def _board_scroll_dirs(board, x, y):
+    canvas = getattr(board, "_d_canvas", None)
+    if canvas is None:
+        return 0, 0
+    try:
+        width = max(1, canvas.winfo_width())
+        height = max(1, canvas.winfo_height())
+    except Exception:
+        return 0, 0
+    dx = dy = 0
+    if getattr(board, "_d_maxoff", 0) > 0:
+        if y <= board.D_HEADER + BOARD_SCROLL_ZONE:
+            dy = -1
+        elif y >= height - BOARD_SCROLL_ZONE:
+            dy = 1
+    if (board._d_mode != "day"
+            and getattr(board, "_d_maxxoff", 0) > 0):
+        if x <= BOARD_SCROLL_ZONE:
+            dx = -1
+        elif x >= width - BOARD_SCROLL_ZONE:
+            dx = 1
+    return dx, dy
+
+
+def _update_board_scroll(board, drag, x, y):
+    dx, dy = _board_scroll_dirs(board, x, y)
+    if not dx and not dy:
+        cancel_board_scroll(board)
+        return
+    state = getattr(board, "_d_board_scroll_state", None)
+    if state is None:
+        board._d_board_scroll_state = {
+            "x": x, "y": y, "dx": dx, "dy": dy}
+    else:
+        state.update(x=x, y=y, dx=dx, dy=dy)
+    if getattr(board, "_d_board_scroll_job", None) is None:
+        board._d_board_scroll_job = board.after(
+            BOARD_SCROLL_TICK_MS, lambda: _board_scroll_tick(board))
+
+
+def _board_scroll_tick(board):
+    board._d_board_scroll_job = None
+    state = getattr(board, "_d_board_scroll_state", None)
+    drag = board._d_drag
+    if not state or not drag or drag.get("kind") == "rail":
+        board._d_board_scroll_state = None
+        return
+    dx = int(state.get("dx") or 0)
+    dy = int(state.get("dy") or 0)
+    if not dx and not dy:
+        board._d_board_scroll_state = None
+        return
+    before_x, before_y = board._d_xoffset, board._d_offset
+    if dy:
+        board._d_offset = max(
+            0, min(board._d_maxoff, before_y + dy * BOARD_SCROLL_STEP))
+    if dx:
+        board._d_xoffset = max(
+            0, min(board._d_maxxoff, before_x + dx * BOARD_SCROLL_STEP))
+    if board._d_offset == before_y and board._d_xoffset == before_x:
+        board._d_board_scroll_state = None
+        return
+    task = board._d_task(drag["id"])
+    if task is not None:
+        keep = _board_drag_preview(board, drag, task, state["x"], state["y"])
+        if not keep:
+            board._d_board_scroll_state = None
+            return
+    board._d_board_scroll_job = board.after(
+        BOARD_SCROLL_TICK_MS, lambda: _board_scroll_tick(board))
+
+
 def ensure_visible(board, task):
     """Scroll the board so ``task``'s bar is on screen (and its week shown)."""
     if task is None or board._d_is_general_task(task):
@@ -528,6 +755,8 @@ def key_open(board):
 
 def key_escape(board):
     cancel_day_pan(board)
+    cancel_board_scroll(board)
+    cancel_rail_scroll(board)
     _clear_rail_preview(board)
     if getattr(board, "_d_day_drag", None) is not None:
         board._d_clear_day_drag()
@@ -626,6 +855,8 @@ def _clipped_multiday(board, task) -> bool:
 
 def press(board, event):
     cancel_day_pan(board)
+    cancel_board_scroll(board)
+    cancel_rail_scroll(board)
     _clear_rail_preview(board)
     board._d_canvas.focus_set()
     kind, data = board._d_at(event.x, event.y)
@@ -644,10 +875,11 @@ def press(board, event):
             board._d_selected = data
             board._d_render_detail()
             board._d_redraw()
-        team_only = kind == "card" and _clipped_multiday(board, task)
         from_backlog = (kind == "card"
                         and not board._d_is_general_task(task)
                         and model.in_team_backlog(task))
+        team_only = (kind == "card" and not from_backlog
+                     and _clipped_multiday(board, task))
         offset = 0
         span = board._d_span(task)
         col = board._d_col_at_x(event.x)
@@ -749,6 +981,123 @@ def leave(board, _event=None):
     if board._d_roster_editor is None:
         board._d_redraw()
 
+def _board_drag_preview(board, drag, task, x, y):
+    """Refresh the board drag preview; False when hovering the rail."""
+    canvas = getattr(board, "_d_canvas", None)
+    if canvas is not None:
+        try:
+            x_root = canvas.winfo_rootx() + x
+            y_root = canvas.winfo_rooty() + y
+        except Exception:
+            x_root, y_root = x, y
+    else:
+        x_root, y_root = x, y
+    if drag["kind"] == "card" and board._d_over_rail(x_root, y_root):
+        board._d_clear_day_drag()
+        cancel_day_pan(board)
+        drag["team_target"] = None
+        board._d_clear_board_ghost()
+        board._d_clear_preview()
+        board._d_redraw()
+        board._d_rail_draw_overlay(x_root, y_root, task)
+        return False
+    if board._d_mode == "day" and task.get("start_date") is not None:
+        if drag.get("from_backlog") and drag["kind"] == "card":
+            cx, cy = _board_point(board, x, y)
+            board._d_draw_drop_preview(
+                cx, cy, task, drag["offset"],
+                grab_day=drag.get("grab_day"), start_on_drop_day=True)
+            return True
+        if drag["kind"] == "resize":
+            board._d_day_drag_update(task, drag, drag["edge"], x)
+            _update_day_pan(board, task, drag, drag["edge"], x)
+            return True
+        if drag["kind"] == "card":
+            _cx, cy = _board_point(board, x, y)
+            lane_team = board._d_lane_at_y(cy)[0]
+            if (_day_team_backlog_zone(board, _cx)
+                    and lane_team is not None):
+                board._d_clear_day_drag()
+                cancel_day_pan(board)
+                drag["team_target"] = None
+                board._d_rail_clear_overlay()
+                board._d_draw_drop_preview(
+                    _cx, cy, task, drag["offset"],
+                    grab_day=drag.get("grab_day"))
+                return True
+            if (lane_team is not None and lane_team != task["team"]
+                    and abs(cy - drag["y"]) > 6):
+                board._d_clear_day_drag()
+                cancel_day_pan(board)
+                tasks, info = board._d_preview_team_change(task, lane_team)
+                board._d_preview_tasks = tasks
+                board._d_preview_info = info
+                board._d_layouts = None
+                drag["team_target"] = lane_team
+                board._d_redraw()
+                return True
+            if (drag.get("team_target") is not None
+                    or board._d_preview_info is not None):
+                drag["team_target"] = None
+                board._d_clear_preview()
+                board._d_layouts = None
+                board._d_redraw()
+            interval = board._d_day_interval(task)
+            if interval is not None and interval["can_drag"]:
+                board._d_day_drag_update(task, drag, "body", x)
+                _update_day_pan(board, task, drag, "body", x)
+            return True
+        return True
+    if drag.get("team_only"):
+        if drag["kind"] == "card":
+            _cx, cy = _board_point(board, x, y)
+            lane_team = board._d_lane_at_y(cy)[0]
+            if lane_team is None:
+                return True
+            if _cx < board._d_days_x():
+                drag["team_target"] = None
+                board._d_draw_drop_preview(
+                    _cx, cy, task, drag["offset"],
+                    grab_day=drag.get("grab_day"))
+                return True
+            if lane_team != task["team"] and abs(cy - drag["y"]) > 6:
+                tasks, info = board._d_preview_team_change(task, lane_team)
+                board._d_preview_tasks = tasks
+                board._d_preview_info = info
+                board._d_layouts = None
+                drag["team_target"] = lane_team
+                board._d_redraw()
+                return True
+            if lane_team == task["team"]:
+                if drag.get("team_target") is not None:
+                    drag["team_target"] = None
+                    board._d_clear_preview()
+                    board._d_layouts = None
+                grab_day = drag.get("grab_day")
+                days = board._d_days()
+                if grab_day is not None and grab_day in days:
+                    col = days.index(grab_day)
+                    day_w = board._d_geom()[2]
+                    target_x = (board._d_days_x() - board._d_xoffset
+                                + col * day_w + day_w / 2)
+                    board._d_draw_drop_preview(
+                        target_x, cy, task, drag["offset"],
+                        grab_day=grab_day)
+        return True
+    if drag["kind"] == "resize":
+        target_day = board._d_resize_day_at_x(x, drag["edge"])
+        board._d_draw_resize_preview(task, drag["edge"], target_day)
+        return True
+    board._d_clear_board_ghost()
+    board._d_rail_clear_overlay()
+    cx, cy = _board_point(board, x, y)
+    board._d_draw_drop_preview(
+        cx, cy, task, drag["offset"],
+        grab_day=drag.get("grab_day"),
+        start_on_drop_day=drag.get("from_backlog", False))
+    return True
+
+
 def motion(board, event):
     drag = board._d_drag
     if not drag:
@@ -764,85 +1113,15 @@ def motion(board, event):
     task = board._d_task(drag["id"])
     if task is None:
         return
-    if board._d_mode == "day" and task.get("start_date") is not None:
-        if drag.get("from_backlog") and drag["kind"] == "card":
-            board._d_draw_drop_preview(
-                event.x, event.y, task, drag["offset"],
-                grab_day=drag.get("grab_day"), start_on_drop_day=True)
-            return
-        if drag["kind"] == "resize":
-            board._d_day_drag_update(task, drag, drag["edge"], event.x)
-            _update_day_pan(board, task, drag, drag["edge"], event.x)
-        elif drag["kind"] == "card":
-            lane_team = board._d_lane_at_y(event.y)[0]
-            if (lane_team is not None and lane_team != task["team"]
-                    and abs(event.y - drag["y"]) > 6):
-                board._d_clear_day_drag()
-                cancel_day_pan(board)
-                tasks, info = board._d_preview_team_change(task, lane_team)
-                board._d_preview_tasks = tasks
-                board._d_preview_info = info
-                board._d_layouts = None
-                drag["team_target"] = lane_team
-                board._d_redraw()
-                return
-            if drag.get("team_target") is not None:
-                drag["team_target"] = None
-                board._d_clear_preview()
-                board._d_layouts = None
-                board._d_redraw()
-            interval = board._d_day_interval(task)
-            if interval is not None and interval["can_drag"]:
-                board._d_day_drag_update(task, drag, "body", event.x)
-                _update_day_pan(board, task, drag, "body", event.x)
-        return
-    if drag.get("team_only"):
-        if drag["kind"] == "card":
-            lane_team = board._d_lane_at_y(event.y)[0]
-            if lane_team is None:
-                return
-            if lane_team != task["team"] and abs(event.y - drag["y"]) > 6:
-                tasks, info = board._d_preview_team_change(task, lane_team)
-                board._d_preview_tasks = tasks
-                board._d_preview_info = info
-                board._d_layouts = None
-                drag["team_target"] = lane_team
-                board._d_redraw()
-                return
-            if lane_team == task["team"]:
-                if drag.get("team_target") is not None:
-                    drag["team_target"] = None
-                    board._d_clear_preview()
-                    board._d_layouts = None
-                grab_day = drag.get("grab_day")
-                days = board._d_days()
-                if grab_day is not None and grab_day in days:
-                    col = days.index(grab_day)
-                    day_w = board._d_geom()[2]
-                    target_x = (board._d_days_x() - board._d_xoffset
-                                + col * day_w + day_w / 2)
-                    board._d_draw_drop_preview(
-                        target_x, event.y, task, drag["offset"],
-                        grab_day=grab_day)
-        return
-    if drag["kind"] == "resize":
-        target_day = board._d_resize_day_at_x(event.x, drag["edge"])
-        board._d_draw_resize_preview(task, drag["edge"], target_day)
-        return
-    board._d_clear_board_ghost()
-    if board._d_over_rail(event.x_root, event.y_root):
-        board._d_clear_preview()
-        board._d_redraw()
-        board._d_rail_draw_overlay(event.x_root, event.y_root, task)
-        return
-    board._d_rail_clear_overlay()
-    board._d_draw_drop_preview(
-        event.x, event.y, task, drag["offset"],
-        grab_day=drag.get("grab_day"),
-        start_on_drop_day=drag.get("from_backlog", False))
+    if _board_drag_preview(board, drag, task, event.x, event.y):
+        _update_board_scroll(board, drag, event.x, event.y)
+    else:
+        cancel_board_scroll(board)
+
 
 def release(board, event):
     cancel_day_pan(board)
+    cancel_board_scroll(board)
     drag = board._d_drag
     if not drag:
         return
@@ -859,18 +1138,37 @@ def release(board, event):
         if not drag["ctrl"] and len(board._d_selection) > 1:
             board.select_task(drag["id"], reveal=False)
         return
+    if drag["kind"] == "card" and board._d_over_rail(event.x_root, event.y_root):
+        board._d_day_drag = None
+        drag["team_target"] = None
+        board._d_rail_insert(task,
+                             board._d_rail_index_from_root(event.y_root))
+        return
     if board._d_mode == "day" and task.get("start_date") is not None:
         if drag.get("from_backlog") and drag["kind"] == "card":
+            cx, cy = _board_point(board, event.x, event.y)
             target = board._d_drop_target(
-                event.x, event.y, task, drag["offset"], drag.get("grab_day"))
+                cx, cy, task, drag["offset"], drag.get("grab_day"))
             if target is not None:
                 board._d_apply_drop(
                     task, *target, offset_days=drag["offset"],
                     already_excluded=True, grab_day=drag.get("grab_day"),
-                    start_on_drop_day=True, drop_x=event.x)
+                    start_on_drop_day=True, drop_x=cx)
             else:
                 board._d_redraw()
             return
+        if drag["kind"] == "card":
+            cx, cy = _board_point(board, event.x, event.y)
+            if _day_team_backlog_zone(board, cx):
+                target = board._d_drop_target(
+                    cx, cy, task, drag["offset"], drag.get("grab_day"))
+                if target is not None:
+                    board._d_apply_drop(
+                        task, *target, offset_days=drag["offset"],
+                        already_excluded=True, grab_day=drag.get("grab_day"))
+                else:
+                    board._d_redraw()
+                return
         if drag.get("team_target"):
             board._d_apply_team_move(task, drag["team_target"])
         elif board._d_day_drag is not None:
@@ -885,13 +1183,17 @@ def release(board, event):
             grab_day = drag.get("grab_day")
             days = board._d_days()
             target = None
-            if grab_day is not None and grab_day in days:
+            cx, cy = _board_point(board, event.x, event.y)
+            if cx < board._d_days_x():
+                target = board._d_drop_target(
+                    cx, cy, task, drag["offset"], grab_day)
+            elif grab_day is not None and grab_day in days:
                 col = days.index(grab_day)
                 day_w = board._d_geom()[2]
                 target_x = (board._d_days_x() - board._d_xoffset
                             + col * day_w + day_w / 2)
                 target = board._d_drop_target(
-                    target_x, event.y, task, drag["offset"],
+                    target_x, cy, task, drag["offset"],
                     grab_day=grab_day)
             if target is not None:
                 board._d_apply_drop(task, *target,
@@ -918,14 +1220,8 @@ def release(board, event):
             board._d_layouts = None
             board._d_redraw()
         return
-    if board._d_over_rail(event.x_root, event.y_root):
-        board._d_preview_tasks = None
-        board._d_preview_info = None
-        board._d_ghost_map = {}
-        board._d_rail_insert(task,
-                             board._d_rail_index_from_root(event.y_root))
-        return
-    target = board._d_drop_target(event.x, event.y, task, drag["offset"],
+    cx, cy = _board_point(board, event.x, event.y)
+    target = board._d_drop_target(cx, cy, task, drag["offset"],
                                   drag.get("grab_day"))
     if target is None:
         board._d_preview_tasks = None
@@ -936,4 +1232,4 @@ def release(board, event):
     board._d_apply_drop(task, *target, offset_days=drag["offset"],
                         already_excluded=True, grab_day=drag.get("grab_day"),
                         start_on_drop_day=drag.get("from_backlog", False),
-                        drop_x=event.x)
+                        drop_x=cx)

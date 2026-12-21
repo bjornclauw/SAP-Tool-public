@@ -192,6 +192,59 @@ def show_popover(board, win):
     window_chrome.show_centered(win, ui_styles.SUPPORT_COLOR,
                                 board.winfo_toplevel())
 
+
+def confirm(board, title, message):
+    """App-styled modal yes/no confirmation; True only when confirmed."""
+    win = ctk.CTkToplevel(board)
+    board._d_popovers.append(win)
+    win.withdraw()
+    win.title(title)
+    win.geometry("460x200")
+    win.resizable(False, False)
+    win.configure(fg_color=LIGHT_PANEL)
+    result = {"ok": False}
+    box = ctk.CTkFrame(win, fg_color="transparent")
+    box.pack(fill="both", expand=True, padx=18, pady=(16, 8))
+    ctk.CTkLabel(box, text=title, anchor="w", justify="left",
+                 text_color=LIGHT_TEXT, font=board.font_l).pack(fill="x")
+    ctk.CTkLabel(box, text=message, anchor="w", justify="left",
+                 wraplength=410, text_color=LIGHT_MUTED,
+                 font=board.font_s).pack(fill="x", pady=(8, 0))
+    buttons = ctk.CTkFrame(win, fg_color="transparent")
+    buttons.pack(fill="x", padx=18, pady=(0, 14))
+
+    def choose(ok):
+        result["ok"] = bool(ok)
+        try:
+            win.grab_release()
+        except Exception:
+            pass
+        win.destroy()
+
+    confirm_btn = ctk.CTkButton(
+        buttons, text=title, width=230, height=32, corner_radius=8,
+        font=board.font_s, fg_color=P["conflict"],
+        hover_color="#b82e32", text_color="#ffffff",
+        command=lambda: choose(True))
+    confirm_btn.pack(side="right", padx=(6, 0))
+    cancel_btn = board._btn(
+        buttons, tr("planner.cancel", "Cancel"), lambda: choose(False),
+        90, height=32)
+    cancel_btn.pack(side="right")
+    win.protocol("WM_DELETE_WINDOW", lambda: choose(False))
+    win.bind("<Escape>", lambda _event: choose(False))
+    win.bind("<Return>", lambda _event: choose(True))
+    win.bind("<KP_Enter>", lambda _event: choose(True))
+    show_popover(board, win)
+    try:
+        win.grab_set()
+    except Exception:
+        pass
+    cancel_btn.focus_set()
+    board.wait_window(win)
+    return result["ok"]
+
+
 def task_row(board, parent, task, extra, command=None):
     row = ctk.CTkFrame(parent, fg_color=P["lane_alt"], corner_radius=7)
     row.pack(fill="x", pady=3)

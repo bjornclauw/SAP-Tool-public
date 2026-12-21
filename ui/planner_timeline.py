@@ -198,7 +198,8 @@ class PlannerTimeline(ctk.CTkFrame):
                  get_mode: Callable[[], str],
                  get_selected_day: Callable[[], date],
                  get_visible_weekdays: Callable[[], set[int]],
-                 get_planned_ranges: Callable[[], list[tuple[date, date]]]):
+                 get_planned_ranges: Callable[[], list[tuple[date, date]]],
+                 on_reset_days: Callable[[], None] | None = None):
         super().__init__(master, fg_color=P["panel"], border_width=1,
                          border_color=P["faint"], corner_radius=10,
                          height=40)
@@ -208,6 +209,7 @@ class PlannerTimeline(ctk.CTkFrame):
         self._on_select_week = on_select_week
         self._on_select_day = on_select_day
         self._on_toggle_day = on_toggle_day
+        self._on_reset_days = on_reset_days
         self._get_week = get_week
         self._get_mode = get_mode
         self._get_selected_day = get_selected_day
@@ -247,6 +249,7 @@ class PlannerTimeline(ctk.CTkFrame):
 
         self._canvas.bind("<Configure>", lambda _e: self._redraw())
         self._canvas.bind("<Button-1>", self._click)
+        self._canvas.bind("<Double-Button-1>", self._double_click)
         self._canvas.bind("<Motion>", self._motion)
         self._canvas.bind("<Leave>", self._leave)
 
@@ -548,6 +551,15 @@ class PlannerTimeline(ctk.CTkFrame):
             self._on_toggle_day(hit["date"])
         else:
             self._on_select_day(hit["date"])
+
+    def _double_click(self, event) -> None:
+        self._tip.hide()
+        hit = self._hit_at(event.x, event.y)
+        if (hit is None or hit["kind"] != "week"
+                or self._on_reset_days is None):
+            return
+        if hit["date"] == model.monday_of(self._get_week()):
+            self._on_reset_days()
 
 
 class DensityToggle(ctk.CTkFrame):

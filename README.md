@@ -1,5 +1,20 @@
 # SAP Work Order Tool
 
+## 2026.12.21.3 — 2026-12-21
+
+- Planner general backlog cards now stay clipped beneath the rail header while scrolling.
+- Dragging a card up or down in the Planner general backlog now auto-scrolls the rail near its edges, including past the app window, without snapping the card back.
+- Dragging a card near the Planner board edges now auto-scrolls vertically (and horizontally in Week view), including past the app window, keeping the drop preview at the nearest edge instead of snapping back.
+- In Planner Week view, dragging the bottom card out of a day column now reserves its ghost placeholder row instead of letting the lane collapse onto it.
+- Clear planner and Discard all in Planner now confirm in an in-app modal with Cancel and a red confirm button instead of the system prompt.
+- Fixed Planner actions menu clicks being dropped: Reload SAP, Discard all and Clear planner now actually run, keeping the menu alive until Tk dispatches the selected item.
+- Editing a same-day Planner card so start and stop times match, or collapsing a multi-day card to one day with equal times, now moves the stop time 30 minutes later so the card stays visible in Day view.
+- Technician highlighting in Planner Day view now draws a solid halo ring behind cards, removing notched/broken borders when a card starts or ends on a half-hour mark.
+- Fixed Planner dragging for clipped multi-day cards: cards in a team backlog can be dragged back onto a day, cards can be dragged into a team backlog from the board, and cards in Week or Day view can be dragged to the general backlog rail.
+- Moving a Planner card into a team backlog now applies the configured team-backlog status (default 50RS), also when its original multi-day dates are restored; leaving a team backlog for a day applies the day status (default 60RE).
+- In Planner Day view, dragging a planned card into the team backlog column now parks it there instead of auto-panning the timeline left indefinitely; the snap only triggers 24 px into the backlog column so the left-edge auto-pan stays usable first.
+- Double-clicking the current week label (Wxx) in the Planner day-selection timeline now resets hidden days and shows all seven weekdays again.
+
 ## 2026.12.21.2 — 2026-12-21
 
 - Planner actions menu now includes Clear planner with a confirmation step; clearing removes all cards and keeps the planner empty on the next open. Discard all also requires confirmation.

@@ -517,6 +517,23 @@ def _check_date(card: Mapping[str, Any], attr: str, raw: object) -> Check:
     return Check(day, None, warning)
 
 
+def _repair_same_day_times(card: dict) -> None:
+    """Keep a same-day card's stop at least 30 minutes after its start."""
+    start, stop = card.get("start_date"), card.get("stop_date")
+    if start is None or stop != start:
+        return
+    start_min = time_minutes(card.get("start_time"),
+                             time_minutes(DAY_START_TIME))
+    if start_min >= DAY_MINUTES:
+        start_min = DAY_MINUTES - MIN_DURATION_MIN
+        card["start_time"] = minutes_time(start_min)
+    stop_min = time_minutes(card.get("stop_time"),
+                            time_minutes(DAY_END_TIME))
+    if stop_min < start_min + MIN_DURATION_MIN:
+        card["stop_time"] = minutes_time(
+            min(DAY_MINUTES, start_min + MIN_DURATION_MIN))
+
+
 def set_value(card: dict, attr: str, raw: object,
               vocab: Vocabulary | None = None) -> Check:
     """Validate and stage ``raw`` on the card; the card is untouched on error.
@@ -525,10 +542,26 @@ def set_value(card: dict, attr: str, raw: object,
     same number of days so the duration is kept; changing the stop changes only
     the stop, which may never precede the start; clearing the start unplans the
     card; a date entered on an unplanned card plans it for that single day.
+    When a same-day card's start and stop times become equal, the stop time is
+    moved 30 minutes later so the card stays visible on the Day timeline.
     """
     result = check_value(card, attr, raw, vocab)
     if not result.ok:
-        return result
+        same_day = (card.get("start_date") is not None
+                    and card.get("stop_date") == card.get("start_date"))
+        if (same_day and attr in TIME_ATTRS
+                and result.error is not None
+                and result.error.code in ("time_order", "min_duration")):
+            proposed = _parse_clock(raw)
+            other_attr = "stop_time" if attr == "start_time" else "start_time"
+            other_default = (DAY_START_TIME if other_attr == "start_time"
+                             else DAY_END_TIME)
+            other = time_minutes(card.get(other_attr),
+                                 time_minutes(other_default))
+            if proposed is not None and proposed == other:
+                result = Check(minutes_time(proposed))
+        if not result.ok:
+            return result
     value = result.value
     if attr == "start_date":
         start, stop = card.get("start_date"), card.get("stop_date")
@@ -545,6 +578,8 @@ def set_value(card: dict, attr: str, raw: object,
         card["stop_date"] = value
     else:
         card[attr] = value
+    if attr in ("start_date", "stop_date", "start_time", "stop_time"):
+        _repair_same_day_times(card)
     if attr in ("start_date", "stop_date", "team"):
         card["day_ranks"] = {}
     refresh_state(card)

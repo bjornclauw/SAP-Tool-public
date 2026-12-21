@@ -20,7 +20,6 @@ import tkinter as tk
 import tkinter.font as tkfont
 from collections.abc import Callable, Iterable, Mapping
 from datetime import date, timedelta
-from tkinter import messagebox
 from typing import Any
 
 import customtkinter as ctk
@@ -143,6 +142,8 @@ class PlannerBoard(ctk.CTkFrame):
         self._d_day_drag: dict | None = None
         self._d_day_pan: dict | None = None
         self._d_day_pan_job = None
+        self._d_board_scroll_job = None
+        self._d_board_scroll_state = None
         self._d_tech_pin: str | None = None
         self._d_tech_hover: str | None = None
         saved_week = model.coerce_date(ui_state.get("week_start"))
@@ -187,6 +188,8 @@ class PlannerBoard(ctk.CTkFrame):
         self._d_rail_preview_id = None
         self._d_rail_preview_index = None
         self._d_rail_preview_hidden = False
+        self._d_rail_scroll_job = None
+        self._d_rail_scroll_state = None
         self._d_offset = 0
         self._d_maxoff = 0
         self._d_xoffset = 0
@@ -273,6 +276,8 @@ class PlannerBoard(ctk.CTkFrame):
                                                    week_start=self._d_week)
         self._d_roster = model.roster_for_cards(self.planner_tasks,
                                                 self._d_roster)
+        board_input.cancel_board_scroll(self)
+        board_input.cancel_rail_scroll(self)
         self._d_drag = None
         self._d_day_drag = None
         self._d_preview_tasks = None
@@ -502,6 +507,7 @@ class PlannerBoard(ctk.CTkFrame):
             get_selected_day=lambda: self._d_day,
             get_visible_weekdays=lambda: set(self._d_visible_weekdays),
             get_planned_ranges=self._d_planned_ranges,
+            on_reset_days=self._d_show_all_days,
         )
         self._d_timeline.grid(row=0, column=0, pady=1, sticky="w")
         self._d_timeline_holder.bind("<Configure>",
@@ -998,6 +1004,7 @@ class PlannerBoard(ctk.CTkFrame):
             self, tearoff=0, bg=P["panel"], fg=P["text"],
             activebackground=P["accent"], activeforeground="#ffffff",
             disabledforeground=P["faint"], font=self.font_s)
+
         menu.add_command(label=tr("planner.reload", "Reload SAP"),
                          command=self._d_reload)
         menu.add_separator()
@@ -1021,8 +1028,17 @@ class PlannerBoard(ctk.CTkFrame):
         finally:
             try:
                 menu.grab_release()
-            finally:
-                menu.destroy()
+            except tk.TclError:
+                pass
+            # Tk queues the chosen menu command and runs it on the next event
+            # loop turn. Destroying the menu here would drop that click.
+            def cleanup(widget=menu):
+                try:
+                    widget.destroy()
+                except tk.TclError:
+                    pass
+
+            self.after(150, cleanup)
 
     def _d_view_changed(self, reset_x=True):
         if self._d_mode == "day":
@@ -1157,7 +1173,7 @@ class PlannerBoard(ctk.CTkFrame):
             self._on_reload()
 
     def _ask_confirm(self, title: str, message: str) -> bool:
-        return messagebox.askyesno(title, message, parent=self)
+        return board_popovers.confirm(self, title, message)
 
     def _d_clear_planner(self):
         total = len(self.planner_tasks)
@@ -1170,6 +1186,8 @@ class PlannerBoard(ctk.CTkFrame):
                    "undone.", count=total)):
             return
         board_input.cancel_day_pan(self)
+        board_input.cancel_board_scroll(self)
+        board_input.cancel_rail_scroll(self)
         self._d_close_roster_editor()
         self._d_drag = None
         self._d_day_drag = None
@@ -1367,7 +1385,11 @@ class PlannerBoard(ctk.CTkFrame):
             elif action in ("day-", "day+"):
                 self._d_shift_card(task, -1 if action == "day-" else 1)
             elif action == "backlog":
+                was_backlog = model.in_team_backlog(task)
                 model.restore_original_plan(task)
+                status = self._d_flow_status(None, was_in_backlog=was_backlog)
+                if status:
+                    model.set_value(task, "ustatus", status, self._d_vocab())
                 task["team_backlog"] = True
                 task["day_ranks"] = {}
                 self._d_place_last(task)
@@ -1387,6 +1409,7 @@ class PlannerBoard(ctk.CTkFrame):
     # ---- rail ---------------------------------------------------------------------
 
     def _d_rail_toggle(self, _event=None):
+        board_input.cancel_rail_scroll(self)
         self._d_rail_open = not self._d_rail_open
         self._d_rail_clear_overlay()
         self._d_render_rail()
@@ -1539,6 +1562,8 @@ class PlannerBoard(ctk.CTkFrame):
         self._d_alive = False
         self._d_close_roster_editor()
         board_input.cancel_day_pan(self)
+        board_input.cancel_board_scroll(self)
+        board_input.cancel_rail_scroll(self)
         for job in (self._d_redraw_job, self._d_initial_redraw):
             if job is not None:
                 try:
@@ -1835,7 +1860,7 @@ class PlannerBoard(ctk.CTkFrame):
             return self._d_day_row_h()
         return self._d_row_h_for_start(None)
 
-    def _d_lane_height(self, placed, hidden):
+    def _d_lane_height(self, placed, hidden, ghost_rows=()):
         """Content height: Week segments stack per day; Day view stacks rich
         planned cards and compact backlog cards independently."""
         if self._d_mode == "day":
@@ -1857,6 +1882,8 @@ class PlannerBoard(ctk.CTkFrame):
                 backlog_h += 20
             return self.D_LANE_PAD + max(planned_h, backlog_h) + 8
         rows = max((row for _task, row, _col in placed), default=-1) + 1
+        if ghost_rows:
+            rows = max(rows, max(ghost_rows) + 1)
         rows = max(2, rows)
         if hidden:
             rows = max(rows, self.D_CAP)
@@ -1881,7 +1908,11 @@ class PlannerBoard(ctk.CTkFrame):
             placed, hidden = self._d_layout(items, team)
             roster_h = self._d_roster_layout(team, gutter_w)[2]
             header_h = 35 + roster_h + 4 + 24
-            height = max(self._d_lane_height(placed, hidden), header_h)
+            ghost_rows = [row for (gteam, day), row
+                          in self._d_ghost_map.items()
+                          if gteam == team and day in self._d_days()]
+            height = max(self._d_lane_height(placed, hidden, ghost_rows),
+                         header_h)
             layouts[team] = (items, placed, hidden, height)
         self._d_layouts = layouts
 
@@ -2263,17 +2294,29 @@ class PlannerBoard(ctk.CTkFrame):
                     model.minutes_time(stop_min))
         return day, day, "07:00", "17:00"
 
+    def _d_flow_status(self, day, from_general=False,
+                       start_on_drop_day=False, was_in_backlog=False):
+        """Configured user-status transition for entering a backlog/day."""
+        if from_general:
+            key = "team_backlog" if day is None else "day"
+        elif day is None and not was_in_backlog:
+            key = "team_backlog"
+        elif day is not None and start_on_drop_day:
+            key = "day"
+        else:
+            return ""
+        return self._d_general_flow.get(key, "")
+
     def _d_preview_move(self, task, team, day, index, offset_days=0,
                         grab_day=None, already_excluded=True,
                         from_general=False, start_on_drop_day=False,
                         drop_x=None):
         tasks = self._d_clone_tasks()
         worker = next(t for t in tasks if t["id"] == task["id"])
-        if from_general:
-            key = "team_backlog" if day is None else "day"
-            status = self._d_general_flow.get(key, "")
-            if status:
-                model.set_value(worker, "ustatus", status, self._d_vocab())
+        status = self._d_flow_status(
+            day, from_general, start_on_drop_day, model.in_team_backlog(task))
+        if status:
+            model.set_value(worker, "ustatus", status, self._d_vocab())
         from_backlog = from_general or start_on_drop_day
         old_team = task["team"]
         old_start, old_stop = task.get("start_date"), task.get("stop_date")
@@ -2646,6 +2689,7 @@ class PlannerBoard(ctk.CTkFrame):
                       drop_x=None):
         """Drop a card (and the rest of the selection) on a lane/day cell."""
         old_start = task.get("start_date")
+        was_backlog = model.in_team_backlog(task)
         tasks, info = self._d_preview_move(
             task, team, day, index, offset_days, grab_day, already_excluded,
             from_general=from_general, start_on_drop_day=start_on_drop_day,
@@ -2658,10 +2702,11 @@ class PlannerBoard(ctk.CTkFrame):
                   if t is not task and task["id"] in self._d_selection]
         self._d_commit_preview(tasks)
         for other in others:
+            other_backlog = model.in_team_backlog(other)
             other["team"] = team
             self._d_keep_team_techs(other)
             if day is None:
-                if not from_general and not model.in_team_backlog(other):
+                if not from_general and not other_backlog:
                     model.restore_original_plan(other)
                 other["team_backlog"] = True
                 other["day_ranks"] = {}
@@ -2676,13 +2721,17 @@ class PlannerBoard(ctk.CTkFrame):
                     model.move_dates(other, delta)
                 else:
                     model.plan_on(other, day)
+            other_status = self._d_flow_status(
+                day, from_general, start_on_drop_day, other_backlog)
+            if other_status:
+                model.set_value(other, "ustatus", other_status,
+                                self._d_vocab())
             self._d_place_last(other)
             model.refresh_state(other)
-        if from_general:
-            key = "team_backlog" if day is None else "day"
-            status = self._d_general_flow.get(key, "")
-            if status:
-                model.set_value(task, "ustatus", status, self._d_vocab())
+        status = self._d_flow_status(
+            day, from_general, start_on_drop_day, was_backlog)
+        if status:
+            model.set_value(task, "ustatus", status, self._d_vocab())
         self._d_preview_tasks = None
         self._d_preview_info = None
         self._d_ghost_map = {}
