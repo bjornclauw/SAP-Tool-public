@@ -1,5 +1,9 @@
 # SAP Work Order Tool
 
+## 2026.12.21.6 — 2026-12-21
+
+- In Planner Week view, dragging a card left near the start of the visible timeline now auto-scrolls horizontally before snapping to the team backlog; the team-backlog snap only triggers 24 px into the backlog column, matching Day view.
+
 ## 2026.12.21.5 — 2026-12-21
 
 - Planner Week view `+N more` overflow chips can now be clicked to expand all hidden cards inline, and the expanded stack shows a **Show less** chip to collapse it again.

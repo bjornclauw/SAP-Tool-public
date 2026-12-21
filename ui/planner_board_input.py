@@ -554,7 +554,7 @@ def _board_point(board, x, y):
 
 
 def _day_team_backlog_zone(board, x):
-    """True only once a Day-view drag is a little way into the backlog column."""
+    """True once a drag is a little way into the team-backlog column."""
     return x < board._d_days_x() - DAY_BACKLOG_SNAP
 
 
@@ -575,7 +575,8 @@ def _board_scroll_dirs(board, x, y):
             dy = 1
     if (board._d_mode != "day"
             and getattr(board, "_d_maxxoff", 0) > 0):
-        if x <= BOARD_SCROLL_ZONE:
+        if (x <= board._d_days_x() + BOARD_SCROLL_ZONE
+                and not _day_team_backlog_zone(board, x)):
             dx = -1
         elif x >= width - BOARD_SCROLL_ZONE:
             dx = 1
@@ -1106,7 +1107,7 @@ def _board_drag_preview(board, drag, task, x, y):
             lane_team = board._d_lane_at_y(cy)[0]
             if lane_team is None:
                 return True
-            if _cx < board._d_days_x():
+            if _day_team_backlog_zone(board, _cx):
                 drag["team_target"] = None
                 board._d_draw_drop_preview(
                     _cx, cy, task, drag["offset"],
@@ -1143,6 +1144,10 @@ def _board_drag_preview(board, drag, task, x, y):
     board._d_clear_board_ghost()
     board._d_rail_clear_overlay()
     cx, cy = _board_point(board, x, y)
+    if board._d_mode == "week" and not _day_team_backlog_zone(board, cx):
+        # Near the left edge the pointer may dip into the backlog column while
+        # horizontal auto-scroll is ramping up; keep the drop on the first day.
+        cx = max(cx, board._d_days_x())
     board._d_draw_drop_preview(
         cx, cy, task, drag["offset"],
         grab_day=drag.get("grab_day"),
@@ -1242,7 +1247,7 @@ def release(board, event):
             days = board._d_days()
             target = None
             cx, cy = _board_point(board, event.x, event.y)
-            if cx < board._d_days_x():
+            if _day_team_backlog_zone(board, cx):
                 target = board._d_drop_target(
                     cx, cy, task, drag["offset"], grab_day)
             elif grab_day is not None and grab_day in days:
@@ -1279,6 +1284,8 @@ def release(board, event):
             board._d_redraw()
         return
     cx, cy = _board_point(board, event.x, event.y)
+    if board._d_mode == "week" and not _day_team_backlog_zone(board, cx):
+        cx = max(cx, board._d_days_x())
     target = board._d_drop_target(cx, cy, task, drag["offset"],
                                   drag.get("grab_day"))
     if target is None:
