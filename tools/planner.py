@@ -162,6 +162,7 @@ class PlannerWindow(BaseToolWindow):
         technicians = None
         general_ustatus = None
         general_status_flow = None
+        teams = None
         if tasks is None:
             self._store_path = (Path(store_path) if store_path
                                 else planner_store.default_path())
@@ -171,6 +172,7 @@ class PlannerWindow(BaseToolWindow):
             technicians = loaded.technicians
             general_ustatus = loaded.general_ustatus
             general_status_flow = loaded.general_status_flow
+            teams = loaded.teams
             seeded = loaded.source == "seed"
             self._seeded = seeded
             notice = self._load_notice(loaded)
@@ -191,6 +193,7 @@ class PlannerWindow(BaseToolWindow):
             technicians=technicians,
             general_ustatus=general_ustatus,
             general_status_flow=general_status_flow,
+            teams=teams,
         )
         self.board.pack(fill="both", expand=True)
         status_bar, _ = self._build_status_bar(
@@ -289,7 +292,8 @@ class PlannerWindow(BaseToolWindow):
                 self._store_path, state["tasks"], state["general_workplaces"],
                 state["ui"], state["technicians"],
                 general_ustatus=state.get("general_ustatus"),
-                general_status_flow=state.get("general_status_flow"))
+                general_status_flow=state.get("general_status_flow"),
+                teams=state.get("teams"))
             self._save_failed = False
         except Exception as exc:  # disk full, locked file, bad card data
             if not self._save_failed:
@@ -413,10 +417,16 @@ class PlannerWindow(BaseToolWindow):
         attrs = tuple(attr for attr in (result.resolution.indices
                                         if result.resolution else {})
                       if attr in model.EDITABLE_ATTRS)
-        existing = [] if self._seeded else self.board.planner_tasks
+        was_seeded = self._seeded
+        existing = [] if was_seeded else self.board.planner_tasks
         merged = model.merge_reload(existing, result.cards, attrs)
         self._seeded = False
         self.board.replace_tasks(merged.cards)
+        sap_teams = [card.get("team") for card in result.cards]
+        if was_seeded:
+            self.board.set_teams(sap_teams)
+        else:
+            self.board.add_teams(sap_teams)
         notice = (column_notice(result.resolution, result.headers, "IW38")
                   if result.resolution is not None else None)
         self._column_notice.show(notice)

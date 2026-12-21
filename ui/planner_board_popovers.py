@@ -41,7 +41,8 @@ def general_settings(board):
         text_color=LIGHT_MUTED, font=board.font_s, justify="left",
         wraplength=310).pack(anchor="w", padx=16, pady=(0, 8))
     present_teams = sorted(
-        {t["team"] for t in board.planner_tasks} | set(board._d_general))
+        {t["team"] for t in board.planner_tasks}
+        | set(board._d_general) | set(board._d_all_teams()))
     vocab = board._d_vocab()
     present_statuses = [str(t.get("ustatus") or "")
                         for t in board.planner_tasks]
@@ -163,6 +164,106 @@ def general_settings(board):
             for key, menu in flow_menus.items()}
         board._d_refresh_filter_menus()
         board._d_changed()
+        win.destroy()
+
+    buttons = ctk.CTkFrame(win, fg_color="transparent")
+    buttons.pack(fill="x", padx=12, pady=10)
+    board._btn(buttons, tr("planner.cancel", "Cancel"), win.destroy,
+              90).pack(side="right", padx=4)
+    board._btn(buttons, tr("planner.apply", "Apply"), apply, 90,
+              primary=True).pack(side="right", padx=4)
+    win.update_idletasks()
+    window_chrome.show_centered(win, ui_styles.SUPPORT_COLOR,
+                                board.winfo_toplevel())
+
+
+def team_settings(board):
+    win = ctk.CTkToplevel(board)
+    board._d_popovers.append(win)
+    win.withdraw()
+    win.title(tr("planner.teams.window", "Teams on the board"))
+    win.geometry("380x520")
+    win.configure(fg_color=LIGHT_PANEL)
+    catalog = list(board._d_all_teams())
+    hidden = set(board._d_hidden_teams)
+    team_vars: dict[str, tk.BooleanVar] = {}
+
+    ctk.CTkLabel(win, text=tr("planner.teams.title", "Shown teams"),
+                 text_color=LIGHT_TEXT, font=board.font_l
+                 ).pack(anchor="w", padx=16, pady=(14, 2))
+    ctk.CTkLabel(
+        win, text=tr(
+            "planner.teams.hint",
+            "Check the teams that appear as lanes on the board. Every team "
+            "loaded from IW38 is kept here; add your own workplace code "
+            "below."),
+        text_color=LIGHT_MUTED, font=board.font_s, justify="left",
+        wraplength=330).pack(anchor="w", padx=16, pady=(0, 8))
+    scroller = ctk.CTkScrollableFrame(win, fg_color="transparent")
+    scroller.pack(fill="both", expand=True, padx=10)
+
+    def team_count(team):
+        return sum(1 for task in board.planner_tasks
+                   if task.get("team") == team)
+
+    def build_rows():
+        for child in scroller.winfo_children():
+            child.destroy()
+        for team in catalog:
+            var = team_vars.setdefault(
+                team, tk.BooleanVar(value=team not in hidden))
+            row = ctk.CTkFrame(scroller, fg_color="transparent")
+            row.pack(fill="x", padx=8, pady=2)
+            ctk.CTkCheckBox(
+                row, text=team, variable=var, onvalue=True,
+                offvalue=False, font=board.font_s, text_color=LIGHT_TEXT,
+                fg_color=P["accent"], hover_color=P["accent_hover"],
+            ).pack(side="left")
+            ctk.CTkLabel(
+                row, text=tr("planner.teams.cards", "{count} cards",
+                             count=team_count(team)),
+                text_color=LIGHT_MUTED, font=board.font_xs
+            ).pack(side="right", padx=(6, 0))
+
+    build_rows()
+    add_row = ctk.CTkFrame(win, fg_color="transparent")
+    add_row.pack(fill="x", padx=16, pady=(8, 0))
+    entry = ctk.CTkEntry(
+        add_row, height=30, font=board.font_s, fg_color=P["panel"],
+        border_color=P["border"], text_color=P["text"],
+        placeholder_text=tr("planner.teams.add_placeholder",
+                            "Add a team code"))
+    entry.pack(side="left", fill="x", expand=True)
+    error = ctk.CTkLabel(win, text="", anchor="w", text_color=P["conflict"],
+                         font=board.font_xs)
+    error.pack(fill="x", padx=16, pady=(2, 0))
+
+    def add_team(_event=None):
+        text = board._d_clean_team(entry.get())
+        if not text:
+            error.configure(text=tr("planner.teams.empty",
+                                    "Enter a team code"))
+            return
+        existing = next((team for team in catalog
+                         if team.casefold() == text.casefold()), None)
+        if existing is not None:
+            team_vars[existing].set(True)
+            error.configure(text=tr("planner.teams.duplicate",
+                                    "That team already exists"))
+            return
+        catalog.append(text)
+        team_vars[text] = tk.BooleanVar(value=True)
+        entry.delete(0, "end")
+        error.configure(text="")
+        build_rows()
+
+    board._btn(add_row, tr("planner.teams.add", "Add"), add_team, 72,
+               height=30, primary=True).pack(side="right", padx=(6, 0))
+    entry.bind("<Return>", add_team)
+
+    def apply():
+        visible = [team for team in catalog if team_vars[team].get()]
+        board.configure_teams(catalog, visible)
         win.destroy()
 
     buttons = ctk.CTkFrame(win, fg_color="transparent")

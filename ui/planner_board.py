@@ -116,7 +116,8 @@ class PlannerBoard(ctk.CTkFrame):
                  confirm: Callable[[str, str], bool] | None = None,
                  technicians: Mapping[str, Iterable[str]] | None = None,
                  general_ustatus: Iterable[str] | None = None,
-                 general_status_flow: Mapping[str, str] | None = None):
+                 general_status_flow: Mapping[str, str] | None = None,
+                 teams: Iterable[str] | None = None):
         super().__init__(master, fg_color=LIGHT_BG, corner_radius=0)
         ui_state = ui_state if isinstance(ui_state, dict) else {}
         self._on_send = on_send
@@ -158,6 +159,17 @@ class PlannerBoard(ctk.CTkFrame):
                                                    week_start=self._d_week)
         self._d_roster = model.roster_for_cards(self.planner_tasks, technicians)
         self._d_roster_editor: dict | None = None
+        initial_teams = (list(teams) if teams is not None else
+                         [task["team"] for task in self.planner_tasks]
+                         + list(self._d_roster))
+        self._d_teams_catalog = self._d_order_team_names(
+            list(initial_teams)
+            + [task["team"] for task in self.planner_tasks])
+        saved_hidden = ui_state.get("hidden_teams")
+        self._d_hidden_teams = (
+            {self._d_clean_team(value) for value in saved_hidden
+             if isinstance(value, str) and self._d_clean_team(value)}
+            if isinstance(saved_hidden, list) else set())
         self._d_density = ("compact" if ui_state.get("density") == "compact"
                            else "comfort")
         self._d_general = set(general_workplaces or ("WP-G",))
@@ -179,6 +191,8 @@ class PlannerBoard(ctk.CTkFrame):
         self._panel_pref: bool | None = pref if isinstance(pref, bool) else None
         self._d_collapsed = {str(t) for t in ui_state.get("collapsed_lanes", [])
                              if isinstance(t, str)}
+        self._d_more_open: set[tuple[str, object]] = set()
+        self._d_more_meta: dict[tuple[str, object], tuple[int, int]] = {}
         self._d_redraw_job = None
         self._d_initial_redraw = None
         self._d_rail_offset = 0
@@ -262,7 +276,14 @@ class PlannerBoard(ctk.CTkFrame):
     # ---- model access ----------------------------------------------------------
 
     def _d_vocab(self) -> model.Vocabulary:
-        return self._vocab_static or model.load_vocabulary()
+        base = self._vocab_static or model.load_vocabulary()
+        teams = self._d_all_teams()
+        if all(team in base.wp for team in teams):
+            return base
+        wp = tuple(dict.fromkeys([*base.wp, *teams]))
+        return model.Vocabulary(
+            wp=wp, prior=base.prior, ustatus=base.ustatus,
+            rev=base.rev, rev_from_register=base.rev_from_register)
 
     def _d_task(self, task_id):
         for task in self.planner_tasks:
@@ -299,20 +320,89 @@ class PlannerBoard(ctk.CTkFrame):
         return (task.get("team") in self._d_general
                 and str(task.get("ustatus") or "") in self._d_general_states)
 
-    def _d_all_teams(self):
-        present = {task["team"] for task in self.planner_tasks
-                   if not self._d_is_general_task(task)}
-        if not present:
-            # All cards parked in the general rail: keep their team lanes as
-            # drop targets so a card can still be dragged back onto the board.
-            present = {task["team"] for task in self.planner_tasks}
-        ordered = [team for team in PLANNER_TEAMS if team in present]
-        ordered += sorted(present - set(ordered))
+    @staticmethod
+    def _d_clean_team(value) -> str:
+        return " ".join(str(value or "").split())
+
+    def _d_order_team_names(self, values) -> list[str]:
+        unique: list[str] = []
+        for value in values:
+            team = self._d_clean_team(value)
+            if team and team not in unique:
+                unique.append(team)
+        ordered = [team for team in PLANNER_TEAMS if team in unique]
+        ordered += sorted(team for team in unique
+                          if team not in PLANNER_TEAMS)
         return ordered
 
+    def _d_sync_teams(self) -> None:
+        seeded = list(self._d_teams_catalog)
+        seeded.extend(task.get("team") for task in self.planner_tasks)
+        catalog = self._d_order_team_names(seeded)
+        if catalog != self._d_teams_catalog:
+            self._d_teams_catalog = catalog
+
+    def _d_all_teams(self):
+        """Every known team in board order, including hidden and empty ones."""
+        self._d_sync_teams()
+        return list(self._d_teams_catalog)
+
+    def _d_shown_teams(self):
+        return [team for team in self._d_all_teams()
+                if team not in self._d_hidden_teams]
+
+    def add_teams(self, teams: Iterable[str]) -> bool:
+        """Add discovered/custom teams; new teams are shown by default."""
+        self._d_sync_teams()
+        catalog = self._d_order_team_names(
+            list(self._d_teams_catalog) + list(teams))
+        if catalog == self._d_teams_catalog:
+            return False
+        self._d_teams_catalog = catalog
+        self._d_refresh_filter_menus()
+        self._d_update_send()
+        self._d_redraw()
+        if getattr(self, "_d_detail", None) is not None:
+            self._d_detail.refresh()
+        self._d_emit()
+        return True
+
+    def set_teams(self, teams: Iterable[str]) -> None:
+        """Replace the team catalogue (first IW38 load / reset)."""
+        values = list(teams) + [task.get("team")
+                                for task in self.planner_tasks]
+        self._d_teams_catalog = self._d_order_team_names(values)
+        self._d_hidden_teams &= set(self._d_teams_catalog)
+        if (self._filters.team
+                and self._filters.team not in self._d_teams_catalog):
+            self._filters.team = ""
+        self._d_refresh_filter_menus()
+        self._d_update_send()
+        self._d_redraw()
+        if getattr(self, "_d_detail", None) is not None:
+            self._d_detail.refresh()
+        self._d_emit()
+
+    def configure_teams(self, catalog: Iterable[str],
+                        visible: Iterable[str]) -> None:
+        values = list(catalog) + [task.get("team")
+                                  for task in self.planner_tasks]
+        self._d_teams_catalog = self._d_order_team_names(values)
+        shown = {self._d_clean_team(team) for team in visible}
+        self._d_hidden_teams = {team for team in self._d_teams_catalog
+                                if team not in shown}
+        if self._filters.team in self._d_hidden_teams:
+            self._filters.team = ""
+        self._d_refresh_filter_menus()
+        self._d_update_send()
+        self._d_redraw()
+        if getattr(self, "_d_detail", None) is not None:
+            self._d_detail.refresh()
+        self._d_emit()
+
     def _d_teams(self):
-        """Lanes to draw: every team, or only those with a match when filtered."""
-        teams = self._d_all_teams()
+        """Lanes to draw: all shown teams, narrowed when a filter is active."""
+        teams = self._d_shown_teams()
         if not self._filters.active():
             return teams
         shown = {task["team"] for task in self._d_visible()}
@@ -760,7 +850,8 @@ class PlannerBoard(ctk.CTkFrame):
 
     def _d_visible(self):
         return [task for task in self._d_active_tasks()
-                if not self._d_is_general_task(task)
+                if task.get("team") not in self._d_hidden_teams
+                and not self._d_is_general_task(task)
                 and model.matches(task, self._filters)]
 
     def _d_rail_tasks(self):
@@ -818,10 +909,7 @@ class PlannerBoard(ctk.CTkFrame):
         """Menu label -> filter value for one filter menu."""
         vocab = self._d_vocab()
         if key == "team":
-            teams = self._d_all_teams()
-            for team in sorted(self._d_general):
-                if team not in teams:
-                    teams.append(team)
+            teams = self._d_shown_teams()
             return {tr("planner.filter.all_teams", "All teams"): "",
                     **{team: team for team in teams}}
         if key == "priority":
@@ -975,6 +1063,7 @@ class PlannerBoard(ctk.CTkFrame):
                 for task in self.planner_tasks
                 if task.get("start_date") is not None
                 and task.get("stop_date") is not None
+                and task.get("team") not in self._d_hidden_teams
                 and not self._d_is_general_task(task)
                 and not model.in_team_backlog(task)]
 
@@ -1137,6 +1226,7 @@ class PlannerBoard(ctk.CTkFrame):
             "general_workplaces": sorted(self._d_general),
             "general_ustatus": sorted(self._d_general_states),
             "general_status_flow": dict(self._d_general_flow),
+            "teams": self._d_all_teams(),
             "technicians": {team: list(names)
                             for team, names in sorted(self._d_roster.items())},
             "ui": {
@@ -1149,6 +1239,8 @@ class PlannerBoard(ctk.CTkFrame):
                 "backlog_folded": self._d_backlog_folded,
                 "collapsed_lanes": sorted(self._d_collapsed),
                 "visible_weekdays": sorted(self._d_visible_weekdays),
+                **({"hidden_teams": sorted(self._d_hidden_teams)}
+                   if self._d_hidden_teams else {}),
             },
         }
 
@@ -1202,6 +1294,8 @@ class PlannerBoard(ctk.CTkFrame):
         self._d_rail_preview_index = None
         self._d_rail_preview_hidden = False
         self._d_rail_overlay = []
+        self._d_more_open.clear()
+        self._d_more_meta = {}
         self._d_tech_pin = None
         self._d_tech_hover = None
         self.planner_tasks = []
@@ -1560,6 +1654,9 @@ class PlannerBoard(ctk.CTkFrame):
     def _d_general_settings(self):
         return board_popovers.general_settings(self)
 
+    def _d_team_settings(self):
+        return board_popovers.team_settings(self)
+
     # ---- lifecycle ---------------------------------------------------------------
 
     def destroy(self):
@@ -1864,7 +1961,8 @@ class PlannerBoard(ctk.CTkFrame):
             return self._d_day_row_h()
         return self._d_row_h_for_start(None)
 
-    def _d_lane_height(self, placed, hidden, ghost_rows=()):
+    def _d_lane_height(self, placed, hidden, ghost_rows=(),
+                       open_more=False, open_backlog=False):
         """Content height: Week segments stack per day; Day view stacks rich
         planned cards and compact backlog cards independently."""
         if self._d_mode == "day":
@@ -1882,7 +1980,7 @@ class PlannerBoard(ctk.CTkFrame):
                 backlog_rows = max(backlog_rows, self.D_DAY_CAP)
             planned_h = max(1, planned_rows) * self._d_day_row_h()
             backlog_h = max(1, backlog_rows) * self.D_ROW
-            if backlog_hidden:
+            if backlog_hidden or open_backlog:
                 backlog_h += 20
             return self.D_LANE_PAD + max(planned_h, backlog_h) + 8
         rows = max((row for _task, row, _col in placed), default=-1) + 1
@@ -1892,16 +1990,18 @@ class PlannerBoard(ctk.CTkFrame):
         if hidden:
             rows = max(rows, self.D_CAP)
         return (self.D_LANE_PAD + rows * self._d_row_h()
-                + (20 if hidden else 0) + 8)
+                + (20 if (hidden or open_more) else 0) + 8)
 
     def _d_build_layouts(self):
         visible = self._d_visible()
         layouts = {}
         self._d_ghost_map = {}
+        self._d_more_meta = {}
         if self._d_preview_info:
             for ghost in self._d_preview_info.get("ghosts") or []:
                 _id, team, day, row, _label = ghost
-                if 0 <= row < self.D_CAP:
+                if 0 <= row and (row < self.D_CAP
+                                 or (team, day) in self._d_more_open):
                     self._d_ghost_map.setdefault((team, day), row)
         gutter_w = self._d_gutter() - 20
         for team in self._d_teams():
@@ -1915,8 +2015,12 @@ class PlannerBoard(ctk.CTkFrame):
             ghost_rows = [row for (gteam, day), row
                           in self._d_ghost_map.items()
                           if gteam == team and day in self._d_days()]
-            height = max(self._d_lane_height(placed, hidden, ghost_rows),
-                         header_h)
+            open_more = any(key[0] == team
+                            for key in self._d_more_meta)
+            open_backlog = (team, "backlog") in self._d_more_meta
+            height = max(self._d_lane_height(
+                placed, hidden, ghost_rows, open_more, open_backlog),
+                header_h)
             layouts[team] = (items, placed, hidden, height)
         self._d_layouts = layouts
 
@@ -1988,22 +2092,42 @@ class PlannerBoard(ctk.CTkFrame):
             backlog = sorted(
                 [t for t in tasks if model.in_team_backlog(t)],
                 key=lambda t: (t.get("rank", 0), t["order"]))
-            for row, task in enumerate(backlog[:cap]):
-                placed.append((task, row, None))
-            if backlog[cap:]:
-                hidden["backlog"] = backlog[cap:]
+            backlog_key = (team, "backlog")
+            if (len(backlog) > cap
+                    and backlog_key in self._d_more_open):
+                for row, task in enumerate(backlog):
+                    placed.append((task, row, None))
+                self._d_more_meta[backlog_key] = (
+                    len(backlog), len(backlog))
+            else:
+                for row, task in enumerate(backlog[:cap]):
+                    placed.append((task, row, None))
+                if backlog[cap:]:
+                    hidden["backlog"] = backlog[cap:]
             return placed, hidden
         cap = self._d_cap()
         days = self._d_days()
         placed = []
         hidden: dict = {}
         for col, day in enumerate(days):
+            key = (team, day)
             bucket = sorted(
                 [t for t in tasks if t.get("start_date") is not None
                  and not model.in_team_backlog(t)
                  and t["start_date"] <= day <= t.get("stop_date")],
                 key=lambda t: (model.day_rank(t, day), t["order"]))
             ghost_row = self._d_ghost_map.get((team, day))
+            if len(bucket) > cap and key in self._d_more_open:
+                rows = 0
+                for index, task in enumerate(bucket):
+                    row = (index if ghost_row is None or index < ghost_row
+                           else index + 1)
+                    placed.append((task, row, col))
+                    rows = max(rows, row + 1)
+                if ghost_row is not None:
+                    rows = max(rows, ghost_row + 1)
+                self._d_more_meta[key] = (len(bucket), rows)
+                continue
             if ghost_row is not None and ghost_row < cap:
                 for index, task in enumerate(bucket):
                     row = index if index < ghost_row else index + 1
@@ -2019,10 +2143,16 @@ class PlannerBoard(ctk.CTkFrame):
         backlog = sorted(
             [t for t in tasks if model.in_team_backlog(t)],
             key=lambda t: (t.get("rank", 0), t["order"]))
-        for row, task in enumerate(backlog[:cap]):
-            placed.append((task, row, None))
-        for task in backlog[cap:]:
-            hidden.setdefault("backlog", []).append(task)
+        backlog_key = (team, "backlog")
+        if len(backlog) > cap and backlog_key in self._d_more_open:
+            for row, task in enumerate(backlog):
+                placed.append((task, row, None))
+            self._d_more_meta[backlog_key] = (len(backlog), len(backlog))
+        else:
+            for row, task in enumerate(backlog[:cap]):
+                placed.append((task, row, None))
+            for task in backlog[cap:]:
+                hidden.setdefault("backlog", []).append(task)
         return placed, hidden
 
     def _d_offview_tasks(self):
@@ -2107,8 +2237,9 @@ class PlannerBoard(ctk.CTkFrame):
     def _d_card(self, x1, y1, card_w, task, span=None, **kw):
         return board_paint.card(self, x1, y1, card_w, task, span, **kw)
 
-    def _d_more_chip(self, x1, y1, card_w, team, bucket, hidden):
-        return board_paint.more_chip(self, x1, y1, card_w, team, bucket, hidden)
+    def _d_more_chip(self, x1, y1, card_w, team, bucket, hidden, **kw):
+        return board_paint.more_chip(self, x1, y1, card_w, team, bucket,
+                                     hidden, **kw)
 
     # ---- hit testing / drop targets --------------------------------------------
 

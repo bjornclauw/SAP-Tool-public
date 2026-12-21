@@ -922,7 +922,10 @@ def redraw(board):
 
         if info and not day_mode:
             for ghost_id, gteam, gday, grow, glabel in info.get("ghosts") or []:
-                if gteam != team or gday not in days or grow >= board._d_cap():
+                open_ghost = (gteam, gday) in getattr(
+                    board, "_d_more_open", set())
+                if (gteam != team or gday not in days
+                        or (not open_ghost and grow >= board._d_cap())):
                     continue
                 gtask = board._d_task(ghost_id)
                 if gtask is None:
@@ -1051,6 +1054,17 @@ def redraw(board):
                 continue
             board._d_more_chip(x1, y + pad + board._d_cap() * planned_row_h + 2,
                               day_w - 8, team, bucket, hidden_tasks)
+        for (mteam, bucket), (count, rows) in getattr(
+                board, "_d_more_meta", {}).items():
+            if mteam != team or bucket == "backlog" or bucket not in days:
+                continue
+            col = days.index(bucket)
+            x1 = x_start + col * day_w + 4
+            if x1 + day_w < board._d_days_x() or x1 > width:
+                continue
+            board._d_more_chip(
+                x1, y + pad + rows * planned_row_h + 2, day_w - 8,
+                team, bucket, (), expanded=True, count=count)
 
         # pinned gutter + backlog, over any day card bleed
         board._d_lane_panel(team, y, h, items)
@@ -1064,7 +1078,14 @@ def redraw(board):
             board._d_card(gutter + 7, y + pad + row * backlog_row_h,
                          board._d_backlog_w() - 14, task,
                          dragging=dragging, anchor=False)
-        if "backlog" in hidden:
+        open_backlog = board._d_more_meta.get((team, "backlog"))
+        if open_backlog is not None:
+            count, rows = open_backlog
+            board._d_more_chip(
+                gutter + 7, y + pad + rows * backlog_row_h + 2,
+                board._d_backlog_w() - 14, team, "backlog", (),
+                expanded=True, count=count)
+        elif "backlog" in hidden:
             board._d_more_chip(gutter + 7,
                               y + pad + board._d_cap() * backlog_row_h + 2,
                               board._d_backlog_w() - 14, team, "backlog",
@@ -1129,6 +1150,15 @@ def redraw(board):
     canvas.create_text(12, 30, text=tr("planner.header.collapse",
                                        "click to collapse"),
                        anchor="nw", fill=P["faint"], font=("Segoe UI", 8))
+    team_btn_x2 = gutter - 6
+    team_btn_x1 = team_btn_x2 - 46
+    board._d_round_on(canvas, team_btn_x1, 6, team_btn_x2, 24, 6,
+                      fill=P["chip"], outline=P["card_border"])
+    canvas.create_text((team_btn_x1 + team_btn_x2) / 2, 15,
+                       text=tr("planner.header.teams", "Teams"),
+                       anchor="center", fill=P["title"],
+                       font=("Segoe UI", 7, "bold"))
+    board._d_hit((team_btn_x1, 4, team_btn_x2, 26, "team-settings", None))
     backlog_count = sum(1 for t in visible if model.in_team_backlog(t))
     if board._d_backlog_folded:
         cx = gutter + board._d_backlog_w() / 2
@@ -1509,12 +1539,15 @@ def _draw_picture_icon(canvas, x, y, w, h, mountains, sun):
     canvas.create_oval(sx - sun_r, sy - sun_r, sx + sun_r, sy + sun_r,
                        fill=sun, outline="")
 
-def more_chip(board, x1, y1, card_w, team, bucket, hidden):
+def more_chip(board, x1, y1, card_w, team, bucket, hidden, *,
+              expanded=False, count=None):
     board._d_round(x1, y1, x1 + card_w, y1 + 18, 6, fill=P["more"],
                   outline=P["card_border"])
+    label = (tr("planner.card.less", "Show less") if expanded else
+             tr("planner.card.more", "+{count} more",
+                count=len(hidden) if count is None else count))
     board._d_canvas.create_text(
-        x1 + 8, y1 + 9, text=tr("planner.card.more", "+{count} more",
-                                count=len(hidden)),
+        x1 + 8, y1 + 9, text=label,
         anchor="w", fill=P["more_text"], font=("Segoe UI", 8, "bold"))
     board._d_hit((x1, y1, x1 + card_w, y1 + 18, "more",
                  (team, bucket, hidden)))

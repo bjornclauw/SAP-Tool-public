@@ -1,5 +1,10 @@
 # SAP Work Order Tool
 
+## 2026.12.21.5 — 2026-12-21
+
+- Planner Week view `+N more` overflow chips can now be clicked to expand all hidden cards inline, and the expanded stack shows a **Show less** chip to collapse it again.
+- Planner now keeps a persistent team catalogue populated from IW38 orders: every discovered team is stored and shown as a lane by default, even when all cards are in the general backlog. The TEAM header has a **Teams** button opening a dialog to show/hide teams and add custom workplace codes; hidden team choices are saved.
+
 ## 2026.12.21.4 — 2026-12-21
 
 - Dragging a multi-selection onto the Planner general backlog rail now moves every selected card, not only the dragged card.

@@ -717,7 +717,7 @@ def context_menu(board, event):
             command=lambda c=code: board._d_set_priority_of(task, c))
     menu.add_cascade(label=tr("planner.menu.priority", "Priority"), menu=prio)
     teams = tk.Menu(menu, tearoff=0)
-    for team in board._d_all_teams():
+    for team in board._d_shown_teams():
         teams.add_command(label=team,
                           command=lambda t=team: board._d_bulk("team", t))
     menu.add_cascade(label=tr("planner.menu.team", "Move to team"), menu=teams)
@@ -968,8 +968,16 @@ def press(board, event):
         board._d_redraw()
         board._d_emit()
     elif kind == "more":
-        team, bucket, hidden = data
-        board._d_more_popover(team, bucket, hidden)
+        team, bucket, _hidden = data
+        key = (team, bucket)
+        if key in board._d_more_open:
+            board._d_more_open.discard(key)
+        else:
+            board._d_more_open.add(key)
+        board._d_layouts = None
+        board._d_redraw()
+    elif kind == "team-settings":
+        board._d_team_settings()
     elif kind != "header" and not ctrl:
         board._d_clear_selection()
 

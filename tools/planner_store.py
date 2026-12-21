@@ -48,6 +48,26 @@ class LoadResult:
     technicians: dict[str, list[str]] = field(default_factory=dict)
     general_ustatus: list[str] = field(default_factory=list)
     general_status_flow: dict[str, str] = field(default_factory=dict)
+    teams: list[str] = field(default_factory=list)
+
+
+def _normalise_teams(raw: object, tasks: Iterable[Mapping[str, Any]] = (),
+                     technicians: Mapping[str, Iterable[str]] | None = None) -> list[str]:
+    values: list[str] = []
+    if isinstance(raw, list):
+        for value in raw:
+            text = " ".join(str(value or "").split())
+            if text and text not in values:
+                values.append(text)
+    for task in tasks:
+        text = " ".join(str(task.get("team") or "").split())
+        if text and text not in values:
+            values.append(text)
+    for team in (technicians or {}):
+        text = " ".join(str(team or "").split())
+        if text and text not in values:
+            values.append(text)
+    return values
 
 
 def _normalise_flow(raw: object) -> dict[str, str]:
@@ -62,10 +82,12 @@ def _normalise_flow(raw: object) -> dict[str, str]:
 def _seed(seed_factory: Callable[[], Iterable[object]],
           problem: str = "", backup: Path | None = None) -> LoadResult:
     tasks = model.normalise_tasks(seed_factory())
+    technicians = model.roster_for_cards(tasks)
     return LoadResult(tasks, list(DEFAULT_GENERAL), {}, "seed", problem,
-                      backup, model.roster_for_cards(tasks),
+                      backup, technicians,
                       list(DEFAULT_GENERAL_USTATUS),
-                      _normalise_flow(None))
+                      _normalise_flow(None),
+                      _normalise_teams(None, tasks, technicians))
 
 
 def _move_aside(path: Path, label: str) -> Path | None:
@@ -131,19 +153,22 @@ def load_state(path: Path | str,
     general_status_flow = _normalise_flow(data.get("general_status_flow"))
     ui = data.get("ui")
     technicians = model.roster_for_cards(tasks, data.get("technicians"))
+    raw_teams = data.get("teams")
+    teams = _normalise_teams(
+        raw_teams, tasks, None if isinstance(raw_teams, list) else technicians)
     if not tasks:
         if data.get("cleared") is True:
             return LoadResult([], [str(team) for team in general],
                               ui if isinstance(ui, dict) else {}, "file",
                               problem, backup, technicians,
                               [str(value) for value in general_statuses],
-                              general_status_flow)
+                              general_status_flow, teams)
         return _seed(seed_factory, problem, backup)
     return LoadResult(tasks, [str(team) for team in general],
                       ui if isinstance(ui, dict) else {}, "file", problem, backup,
                       technicians,
                       [str(value) for value in general_statuses],
-                      general_status_flow)
+                      general_status_flow, teams)
 
 
 def save_state(path: Path | str, tasks: Iterable[dict],
@@ -151,7 +176,8 @@ def save_state(path: Path | str, tasks: Iterable[dict],
                ui: dict[str, Any] | None = None,
                technicians: Mapping[str, Iterable[str]] | None = None,
                general_ustatus: Iterable[str] | None = None,
-               general_status_flow: Mapping[str, str] | None = None) -> None:
+               general_status_flow: Mapping[str, str] | None = None,
+               teams: Iterable[str] | None = None) -> None:
     """Atomically write the board. Raises ``OSError``/``ValueError`` on failure;
     the previous file is left intact in that case."""
     path = Path(path)
@@ -159,6 +185,9 @@ def save_state(path: Path | str, tasks: Iterable[dict],
     statuses = (DEFAULT_GENERAL_USTATUS if general_ustatus is None
                 else general_ustatus)
     flow = _normalise_flow(general_status_flow)
+    team_list = (_normalise_teams(teams, task_list, None)
+                 if teams is not None else
+                 _normalise_teams(None, task_list, technicians))
     payload = {
         "version": STORE_VERSION,
         "saved_at": datetime.now().isoformat(timespec="seconds"),
@@ -166,6 +195,7 @@ def save_state(path: Path | str, tasks: Iterable[dict],
         "general_workplaces": sorted(str(team) for team in general_workplaces),
         "general_ustatus": sorted(str(value) for value in statuses),
         "general_status_flow": flow,
+        "teams": team_list,
         "ui": ui or {},
         "technicians": model.roster_for_cards(task_list, technicians),
         "tasks": model.serialise_tasks(task_list),
