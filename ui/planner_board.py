@@ -147,6 +147,7 @@ class PlannerBoard(ctk.CTkFrame):
         self._d_board_scroll_state = None
         self._d_tech_pin: str | None = None
         self._d_tech_hover: str | None = None
+        self._d_hover_day: date | None = None
         saved_week = model.coerce_date(ui_state.get("week_start"))
         saved_day = model.coerce_date(ui_state.get("day"))
         if saved_day is not None:
@@ -509,6 +510,8 @@ class PlannerBoard(ctk.CTkFrame):
         self._d_rail_canvas.bind("<ButtonPress-1>", self._d_rail_press)
         self._d_rail_canvas.bind("<B1-Motion>", self._d_rail_motion)
         self._d_rail_canvas.bind("<ButtonRelease-1>", self._d_rail_release)
+        self._d_rail_canvas.bind("<Double-Button-1>",
+                                 self._d_rail_double_click)
         self._d_rail_canvas.bind("<MouseWheel>", self._d_rail_wheel)
         self._d_render_rail()
 
@@ -796,6 +799,16 @@ class PlannerBoard(ctk.CTkFrame):
                 self._d_detail.focus_field(focus)
             else:
                 self._d_detail.focus_first()
+
+    def _d_toggle_detail(self, task_id=None):
+        """Double-click toggle: select the card and flip the details panel."""
+        if task_id is not None:
+            self.select_task(task_id, reveal=False)
+        if self._d_panel_collapsed():
+            self._d_open_detail()
+        else:
+            self._d_set_panel_collapsed(True)
+            self._d_focus_canvas()
 
     def _d_focus_canvas(self):
         if self._d_canvas is not None:
@@ -1134,6 +1147,7 @@ class PlannerBoard(ctk.CTkFrame):
             self.after(150, cleanup)
 
     def _d_view_changed(self, reset_x=True):
+        self._d_hover_day = None
         if self._d_mode == "day":
             if reset_x or not self._d_day_view_set:
                 self._d_xoffset = self._d_day_default_xoffset()
@@ -1298,6 +1312,7 @@ class PlannerBoard(ctk.CTkFrame):
         self._d_more_meta = {}
         self._d_tech_pin = None
         self._d_tech_hover = None
+        self._d_hover_day = None
         self.planner_tasks = []
         self._d_selection = []
         self._d_selected = None
@@ -1590,6 +1605,9 @@ class PlannerBoard(ctk.CTkFrame):
 
     def _d_rail_release(self, event):
         return board_input.rail_release(self, event)
+
+    def _d_rail_double_click(self, event):
+        return board_input.rail_double_click(self, event)
 
     def _d_rail_clear_overlay(self):
         return board_paint.rail_clear_overlay(self)
@@ -2003,15 +2021,13 @@ class PlannerBoard(ctk.CTkFrame):
                 if 0 <= row and (row < self.D_CAP
                                  or (team, day) in self._d_more_open):
                     self._d_ghost_map.setdefault((team, day), row)
-        gutter_w = self._d_gutter() - 20
         for team in self._d_teams():
             items = [t for t in visible if t["team"] == team]
             if team in self._d_collapsed:
                 layouts[team] = (items, [], {}, self.D_LANE_COLLAPSED)
                 continue
             placed, hidden = self._d_layout(items, team)
-            roster_h = self._d_roster_layout(team, gutter_w)[2]
-            header_h = 35 + roster_h + 4 + 24
+            header_h = board_paint.lane_header_height(self, team)
             ghost_rows = [row for (gteam, day), row
                           in self._d_ghost_map.items()
                           if gteam == team and day in self._d_days()]
@@ -2183,18 +2199,23 @@ class PlannerBoard(ctk.CTkFrame):
         return text.rstrip() + "\u2026"
 
     def _d_lane_hours(self, items):
-        """Rough load of the lane in view: 4 h per day column a card covers,
-        plus 4 h per unplanned card (prototype heuristic, not SAP data)."""
-        days = self._d_days()
-        hours = 0
+        """Planned hours in the lane: SAP start/stop duration per planned card.
+
+        Team-backlog cards are unplanned and contribute no planned hours.
+        """
+        total = 0.0
         for task in items:
             if model.in_team_backlog(task):
-                hours += 4
                 continue
-            span = model.view_span(task, days)
-            if span is not None:
-                hours += (span.last - span.first + 1) * 4
-        return hours
+            try:
+                pair = model.card_sap_datetimes(task)
+            except ValueError:
+                continue
+            if pair is None:
+                continue
+            start, stop = pair
+            total += (stop - start).total_seconds() / 3600.0
+        return total
 
     def _d_roster_layout(self, team, width):
         return planner_roster.roster_layout(self, team, width)

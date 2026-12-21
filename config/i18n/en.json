@@ -365,7 +365,7 @@
   "planner.att.missing": "Missing",
   "planner.att.error": "Error",
   "planner.help.arrows": "Move the selection between cards",
-  "planner.help.enter": "Edit the selected card in the details panel",
+  "planner.help.enter": "Open or close details for the selected card",
   "planner.help.esc": "Cancel a drag, then clear the selection",
   "planner.help.priority": "Set the priority",
   "planner.help.shift": "Move the card one workday earlier / later",

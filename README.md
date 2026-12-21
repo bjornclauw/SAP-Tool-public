@@ -1,5 +1,11 @@
 # SAP Work Order Tool
 
+## 2026.12.21.7 — 2026-12-21
+
+- Planner team lanes now show planned hours from the actual SAP start/stop times, only collapse or expand when clicking the team header, and give the header text more breathing room.
+- In Planner Week view, hovering a day header highlights it and clicking it opens that day directly in Day view.
+- Double-clicking a Planner card now toggles the details panel open and closed, including cards in the general backlog rail.
+
 ## 2026.12.21.6 — 2026-12-21
 
 - In Planner Week view, dragging a card left near the start of the visible timeline now auto-scrolls horizontally before snapping to the team backlog; the team-backlog snap only triggers 24 px into the backlog column, matching Day view.

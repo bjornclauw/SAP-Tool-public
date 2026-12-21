@@ -365,7 +365,7 @@
   "planner.att.missing": "Manquante",
   "planner.att.error": "Erreur",
   "planner.help.arrows": "Déplacer la sélection entre les cartes",
-  "planner.help.enter": "Modifier la carte sélectionnée dans le panneau de détails",
+  "planner.help.enter": "Ouvrir ou fermer les détails de la carte sélectionnée",
   "planner.help.esc": "Annuler un glissement, puis effacer la sélection",
   "planner.help.priority": "Définir la priorité",
   "planner.help.shift": "Avancer / reculer la carte d'un jour ouvré",

@@ -365,7 +365,7 @@
   "planner.att.missing": "Ontbreekt",
   "planner.att.error": "Fout",
   "planner.help.arrows": "Selectie tussen kaarten verplaatsen",
-  "planner.help.enter": "Geselecteerde kaart bewerken in het detailpaneel",
+  "planner.help.enter": "Details van de geselecteerde kaart openen of sluiten",
   "planner.help.esc": "Slepen annuleren, daarna selectie wissen",
   "planner.help.priority": "Prioriteit instellen",
   "planner.help.shift": "Kaart één werkdag eerder / later zetten",

@@ -21,6 +21,25 @@ LIGHT_BORDER = P["border"]
 LIGHT_TEXT = P["text"]
 LIGHT_MUTED = P["muted"]
 
+LANE_ROSTER_Y = 44
+LANE_STATS_GAP = 10
+LANE_BAR_GAP = 16
+LANE_HEADER_PAD = 10
+
+
+def lane_header_height(board, team):
+    """Height of a team lane's clickable header block."""
+    if team in board._d_collapsed:
+        return board.D_LANE_COLLAPSED
+    roster_h = board._d_roster_layout(team, board._d_gutter() - 20)[2]
+    return (LANE_ROSTER_Y + roster_h + LANE_STATS_GAP
+            + LANE_BAR_GAP + 4 + LANE_HEADER_PAD)
+
+
+def hours_text(hours):
+    text = f"{hours:.2f}".rstrip("0").rstrip(".")
+    return text or "0"
+
 
 def round_on(board, canvas, x1, y1, x2, y2, radius, **kw):
     points = [
@@ -349,7 +368,8 @@ def lane_panel(board, team, y, h, items):
     canvas.create_rectangle(gutter, top, board._d_days_x(), y + h,
                             fill=P["rail"] if general else P["lane"],
                             outline=P["rail_border"] if general else "")
-    board._d_hit((0, y, gutter, y + h, "lane", team))
+    header_h = min(h, lane_header_height(board, team))
+    board._d_hit((0, y, gutter, y + header_h, "lane", team))
     board._d_hit((gutter, y, board._d_days_x(), y + h, "backlog", team))
     collapsed = team in board._d_collapsed
     chevron = "\u25b8" if collapsed else "\u25be"
@@ -357,6 +377,7 @@ def lane_panel(board, team, y, h, items):
                 team=team) if general else team)
     title_font = tkfont.Font(family="Segoe UI", size=10, weight="bold")
     hours = board._d_lane_hours(items)
+    hours_label = hours_text(hours)
     backlog = [t for t in items if model.in_team_backlog(t)]
     folded_x = gutter + board._d_backlog_w() / 2
 
@@ -370,7 +391,7 @@ def lane_panel(board, team, y, h, items):
         canvas.create_text(28, y + 29,
                            text=tr("planner.lane.stats",
                                    "{count} orders \u00b7 {hours}h",
-                                   count=len(items), hours=hours),
+                                   count=len(items), hours=hours_label),
                            anchor="nw", fill=LIGHT_MUTED,
                            font=("Segoe UI", 8))
         board._d_collapsed_strip(items, y, h)
@@ -381,26 +402,26 @@ def lane_panel(board, team, y, h, items):
                                font=("Segoe UI", 10, "bold"))
         return
 
-    canvas.create_text(12, y + 9, text=chevron, anchor="nw",
+    canvas.create_text(12, y + 11, text=chevron, anchor="nw",
                        fill=LIGHT_MUTED, font=("Segoe UI", 10, "bold"))
-    canvas.create_text(28, y + 6, text=board._d_fit(
+    canvas.create_text(28, y + 9, text=board._d_fit(
         title, title_font, gutter - 34), anchor="nw",
         fill=P["rail_label"] if general else LIGHT_TEXT,
         font=("Segoe UI", 10, "bold"))
-    canvas.create_text(10, y + 23,
+    canvas.create_text(10, y + 29,
                        text=tr("planner.lane.technicians",
                                "TECHNICIANS").upper(),
                        anchor="nw", fill=LIGHT_MUTED,
-                       font=("Segoe UI", 6, "bold"))
-    roster_h = board._d_draw_roster(team, 10, y + 35, gutter - 20)
-    stats_y = y + 35 + roster_h + 4
+                       font=("Segoe UI", 7, "bold"))
+    roster_h = board._d_draw_roster(team, 10, y + LANE_ROSTER_Y, gutter - 20)
+    stats_y = y + LANE_ROSTER_Y + roster_h + LANE_STATS_GAP
     canvas.create_text(28, stats_y,
                        text=tr("planner.lane.stats",
                                "{count} orders \u00b7 {hours}h",
-                               count=len(items), hours=hours),
+                               count=len(items), hours=hours_label),
                        anchor="nw", fill=LIGHT_MUTED,
                        font=("Segoe UI", 8))
-    bar_y = stats_y + 14
+    bar_y = stats_y + LANE_BAR_GAP
     bar_w = gutter - 44
     frac = min(1.0, hours / 120.0)
     canvas.create_rectangle(28, bar_y, 28 + bar_w, bar_y + 4,
@@ -1126,20 +1147,28 @@ def redraw(board):
         is_today = day == board._today
         suffix = (tr("planner.header.single", " \u00b7 single day")
                   if len(days) == 1 else "")
+        hovered = day == getattr(board, "_d_hover_day", None)
+        x1 = max(board._d_days_x(), x)
+        x2 = min(width, x + day_w)
+        if hovered and x2 > x1:
+            canvas.create_rectangle(x1 + 2, 2, x2 - 2, board.D_HEADER - 5,
+                                    fill=P["accent_soft"], outline="")
+        board._d_hit((x1, 0, x2, board.D_HEADER, "day-header", day))
         if is_today:
             canvas.create_rectangle(x + 1, board.D_HEADER - 3, x + day_w - 1,
                                     board.D_HEADER, fill=P["accent"],
                                     outline="")
         canvas.create_text(x + 10, 11, text=board._d_day_text(day) + suffix,
                            anchor="nw",
-                           fill=(P["accent"] if is_today else
+                           fill=(P["accent"] if is_today or hovered else
                                  (P["weekend"] if day.weekday() >= 5
                                   else LIGHT_TEXT)),
                            font=("Segoe UI", 10, "bold"))
         canvas.create_text(x + 10, 30,
                            text=tr("planner.header.cards", "{count} cards",
                                    count=count),
-                           anchor="nw", fill=LIGHT_MUTED,
+                           anchor="nw",
+                           fill=P["accent"] if hovered else LIGHT_MUTED,
                            font=("Segoe UI", 8))
 
     canvas.create_rectangle(0, 0, board._d_days_x(), board.D_HEADER,

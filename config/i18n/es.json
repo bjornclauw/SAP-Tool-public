@@ -365,7 +365,7 @@
   "planner.att.missing": "Falta",
   "planner.att.error": "Error",
   "planner.help.arrows": "Mover la selección entre tarjetas",
-  "planner.help.enter": "Editar la tarjeta seleccionada en el panel de detalles",
+  "planner.help.enter": "Abrir o cerrar los detalles de la tarjeta seleccionada",
   "planner.help.esc": "Cancelar un arrastre y luego borrar la selección",
   "planner.help.priority": "Fijar la prioridad",
   "planner.help.shift": "Mover la tarjeta un día laborable antes / después",

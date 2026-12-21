@@ -296,6 +296,14 @@ def rail_motion(board, event):
     direction = _rail_scroll_direction(board, event.y_root)
     _schedule_rail_scroll(board, task, event.y_root, direction)
 
+def rail_double_click(board, event):
+    kind, data = board._d_rail_at(event.x, event.y)
+    if kind != "card":
+        return
+    board._d_drag = None
+    board._d_toggle_detail(data)
+
+
 def rail_release(board, event):
     drag = board._d_drag
     if not drag or drag.get("kind") != "rail":
@@ -979,6 +987,8 @@ def press(board, event):
         board._d_redraw()
     elif kind == "team-settings":
         board._d_team_settings()
+    elif kind == "day-header":
+        board._d_timeline_select_day(data)
     elif kind != "header" and not ctrl:
         board._d_clear_selection()
 
@@ -986,23 +996,29 @@ def double_click(board, event):
     kind, data = board._d_at(event.x, event.y)
     if kind in ("card", "resize-l", "resize-r"):
         board._d_drag = None
-        board.select_task(data, reveal=False)
-        board._d_open_detail()
+        board._d_toggle_detail(data)
 
 def hover(board, event):
     if board._d_drag:
         return
     kind, data = board._d_at(event.x, event.y)
     hover_tech = (data[1] if kind == "tech-hi" else None)
+    hover_day = data if kind == "day-header" else None
+    changed = False
     if hover_tech != board._d_tech_hover:
         board._d_tech_hover = hover_tech
-        if board._d_roster_editor is None:
-            board._d_redraw()
+        changed = True
+    if hover_day != getattr(board, "_d_hover_day", None):
+        board._d_hover_day = hover_day
+        changed = True
+    if changed and board._d_roster_editor is None:
+        board._d_redraw()
     cursor = {
         "resize-l": "sb_h_double_arrow",
         "resize-r": "sb_h_double_arrow",
         "card": "fleur",
         "lane": "hand2",
+        "day-header": "hand2",
         "more": "hand2",
         "prio": "hand2",
         "tech": "hand2",
@@ -1024,9 +1040,11 @@ def hover(board, event):
 
 
 def leave(board, _event=None):
-    if board._d_tech_hover is None:
+    if (board._d_tech_hover is None
+            and getattr(board, "_d_hover_day", None) is None):
         return
     board._d_tech_hover = None
+    board._d_hover_day = None
     if board._d_roster_editor is None:
         board._d_redraw()
 
