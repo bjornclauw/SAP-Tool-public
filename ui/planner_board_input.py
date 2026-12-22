@@ -62,6 +62,25 @@ def rail_drop_index(board, y, task_id):
     return max(0, min(index, len(positions)))
 
 
+def rail_group_drop_index(board, y, exclude_ids):
+    """Insertion index among the rail cards that will remain after the move."""
+    if not board._d_rail_open:
+        return 0
+    exclude = set(exclude_ids)
+    remaining = [task for task in board._d_rail_tasks()
+                 if task["id"] not in exclude]
+    header_h = board.D_RAIL_HEADER
+    slot = board.D_RAIL_SLOT
+    card_h = board.D_RAIL_CARD_H
+    index = 0
+    for row, _task in enumerate(remaining):
+        centre = (header_h + 6 + row * slot - board._d_rail_offset
+                  + card_h / 2)
+        if y > centre:
+            index += 1
+    return max(0, min(index, len(remaining)))
+
+
 def rail_index_at_y(board, y):
     if not board._d_rail_open:
         return 0
@@ -203,7 +222,18 @@ def rail_press(board, event):
     task = board._d_task(data)
     if task is None:
         return
-    board.select_task(data, additive=bool(event.state & 0x4), reveal=False)
+    ctrl = bool(event.state & 0x4) or bool(event.state & 0x1)
+    if ctrl:
+        board.select_task(data, additive=True, reveal=False)
+        if data not in board._d_selection:
+            return
+    elif data not in board._d_selection:
+        board.select_task(data, reveal=False)
+    else:
+        board._d_selected = data
+        board._d_render_detail()
+        board._d_redraw()
+        board._d_render_rail()
     board._d_drag = {"kind": "rail", "id": data,
                     "x": event.x_root, "y": event.y_root,
                     "moved": False}
@@ -317,13 +347,22 @@ def rail_release(board, event):
     if (rel is None and not over_rail and drag.get("zone") == "board"
             and (board_left is None or event.x_root >= board_left)):
         rel = _canvas_xy(board, event.x_root, event.y_root)
+    moving = [task] if task is not None else []
+    if (task is not None and task["id"] in board._d_selection
+            and len(board._d_selection) > 1):
+        selected = set(board._d_selection)
+        moving = [item for item in board._d_rail_tasks()
+                  if item["id"] in selected]
+        if task not in moving:
+            moving.insert(0, task)
     drop_index = None
-    if over_rail:
+    if over_rail and moving:
         canvas = getattr(board, "_d_rail_canvas", None)
         if canvas is not None:
             try:
-                drop_index = rail_drop_index(
-                    board, event.y_root - canvas.winfo_rooty(), task["id"])
+                drop_index = rail_group_drop_index(
+                    board, event.y_root - canvas.winfo_rooty(),
+                    {item["id"] for item in moving})
             except Exception:
                 drop_index = 0
     cancel_board_scroll(board)
@@ -336,7 +375,7 @@ def rail_release(board, event):
     if task is None or not drag["moved"]:
         return
     if over_rail and drop_index is not None:
-        board._d_rail_insert(task, drop_index, already_excluded=True)
+        board._d_rail_insert_many(moving, drop_index)
         return
     if rel is not None:
         cx, cy = _board_point(board, rel[0], rel[1])

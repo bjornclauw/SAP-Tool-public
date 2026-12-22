@@ -1,5 +1,9 @@
 # SAP Work Order Tool
 
+## 2026.12.22.6 — 2026-12-22
+
+- Dragging a multi-selection inside Planner's General backlog, or from the General backlog onto the board, now moves every selected card instead of only the dragged one.
+
 ## 2026.12.22.5 — 2026-12-22
 
 - In Planner, clicking the General backlog header text now folds or unfolds the rail, and the team-row chevron arrow is part of the clickable fold target.

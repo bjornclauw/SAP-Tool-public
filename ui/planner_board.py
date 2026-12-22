@@ -1668,6 +1668,20 @@ class PlannerBoard(ctk.CTkFrame):
         self._d_rail_clear_overlay()
         self._d_changed()
 
+    def _d_rail_insert_many(self, ordered, index):
+        """Move a rail selection as one block, preserving its given order."""
+        if not self._d_general or not ordered:
+            return
+        moving_ids = {item["id"] for item in ordered}
+        remaining = [item for item in self._d_rail_tasks()
+                     if item["id"] not in moving_ids]
+        index = max(0, min(index, len(remaining)))
+        combined = remaining[:index] + list(ordered) + remaining[index:]
+        for rank, item in enumerate(combined):
+            item["rail_rank"] = rank
+        self._d_rail_clear_overlay()
+        self._d_changed()
+
     def _d_rail_scroll_cmd(self, *args):
         return board_input.rail_scroll_cmd(self, *args)
 
