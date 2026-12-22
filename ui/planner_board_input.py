@@ -256,13 +256,14 @@ def _set_rail_preview(board, task_id, index, hidden=False):
     board._d_rail_redraw()
 
 
-def _clear_rail_preview(board):
+def _clear_rail_preview(board, redraw=True):
     if getattr(board, "_d_rail_preview_id", None) is None:
         return
     board._d_rail_preview_id = None
     board._d_rail_preview_index = None
     board._d_rail_preview_hidden = False
-    board._d_rail_redraw()
+    if redraw:
+        board._d_rail_redraw()
 
 
 def _rail_preview_target(board, task, y_root):
@@ -375,11 +376,14 @@ def rail_release(board, event):
     cancel_board_scroll(board)
     cancel_rail_scroll(board)
     board._d_drag = None
-    _clear_rail_preview(board)
+    # Clear the preview state without painting the old order first; the
+    # reorder below redraws the rail once with the new ranks.
+    _clear_rail_preview(board, redraw=False)
     board._d_rail_clear_overlay()
     board._d_clear_board_ghost()
     board._d_clear_preview()
     if task is None or not drag["moved"]:
+        board._d_rail_redraw()
         return
     if over_rail and drop_index is not None:
         board._d_rail_insert_many(moving, drop_index)
@@ -391,6 +395,7 @@ def rail_release(board, event):
             board._d_apply_drop(task, *target, from_general=True,
                                 drop_x=cx)
             return
+    board._d_rail_redraw()
     board._d_redraw()
 
 def rail_scroll_cmd(board, *args):

@@ -1,5 +1,9 @@
 # SAP Work Order Tool
 
+## 2026.12.22.8 — 2026-12-22
+
+- Dropping a card after reordering it in Planner's General backlog no longer briefly flashes the card back at its old position.
+
 ## 2026.12.22.7 — 2026-12-22
 
 - Dragging a single card one place down in Planner's General backlog now lands exactly one slot lower instead of jumping two cards.
