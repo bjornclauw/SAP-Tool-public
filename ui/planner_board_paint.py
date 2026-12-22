@@ -40,6 +40,15 @@ def lane_header_height(board, team):
             + LANE_BAR_GAP + 4 + LANE_HEADER_PAD)
 
 
+def lane_header_top(board, team, y, h):
+    """Sticky top of an expanded lane header, clamped to its lane bounds."""
+    if board._d_team_col_folded:
+        return y
+    header_h = min(h, lane_header_height(board, team))
+    sticky = max(y, board.D_HEADER)
+    return min(sticky, y + h - header_h)
+
+
 def hours_text(hours):
     text = f"{hours:.2f}".rstrip("0").rstrip(".")
     return text or "0"
@@ -372,7 +381,11 @@ def board_ghost(board, x, y, task):
         anchor="w", fill=LIGHT_TEXT, font=("Segoe UI", 8)))
 
 def folded_team_cell(board, canvas, team, y, h, items, collapsed, gutter, top):
-    """Narrow folded team column: rotated name and a bottom-pinned count."""
+    """Narrow folded team column: rotated name and count pinned at lane top.
+
+    The name + count group sticks to the top of the visible part of a tall
+    lane while scrolling, then pushes out with the lane bottom.
+    """
     hovered = team == getattr(board, "_d_hover_lane", None)
     if y + h > top + 2:
         board._d_round_on(
@@ -385,18 +398,18 @@ def folded_team_cell(board, canvas, team, y, h, items, collapsed, gutter, top):
     count = len(items)
     badge_h = 20
     badge_w = max(28, int(count_font.measure(str(count))) + 14)
-    count_cy = y + h - 9 - badge_h / 2
-    count_top = count_cy - badge_h / 2
-    top_pad = 6
-    gap = 4
-    name_room = max(12, (count_top - gap) - (top + top_pad))
+    top_pad = 8
+    bottom_pad = 8
+    gap = 5
+    name_room = max(12, h - top_pad - bottom_pad - gap - badge_h)
     shown = board._d_fit(team, title_font, name_room)
     name_len = title_font.measure(shown)
-    min_cy = top + top_pad + name_len / 2
-    max_cy = count_top - gap - name_len / 2
-    if max_cy < min_cy:
-        max_cy = min_cy
-    name_cy = min(max(y + h / 2, min_cy), max_cy)
+    group_h = name_len + gap + badge_h
+    group_top = max(y + top_pad, board.D_HEADER + top_pad)
+    group_top = min(group_top, y + h - bottom_pad - group_h)
+    group_top = max(group_top, y + top_pad)
+    name_cy = group_top + name_len / 2
+    count_cy = group_top + name_len + gap + badge_h / 2
     cx = gutter / 2
     canvas.create_text(cx, name_cy, text=shown, angle=90,
                        anchor="center",
@@ -442,14 +455,15 @@ def lane_panel(board, team, y, h, items):
                          gutter, top)
         return
     header_h = min(h, lane_header_height(board, team))
-    header_bottom = min(y + header_h, y + h)
+    hy = lane_header_top(board, team, y, h)
+    header_bottom = min(hy + header_h, y + h)
     hovered = team == getattr(board, "_d_hover_lane", None)
     if header_bottom > top + 2:
         header_fill = (P["accent_soft"] if hovered else
                        (P["chip"] if collapsed else LIGHT_PANEL))
         header_outline = (P["accent"] if hovered else
                           (P["soft"] if collapsed else P["card_border"]))
-        board._d_round_on(canvas, 2, top + 1, gutter - 2,
+        board._d_round_on(canvas, 2, hy + 1, gutter - 2,
                           header_bottom - 1, 8, fill=header_fill,
                           outline=header_outline, width=1)
     board._d_hit((gutter, y, board._d_days_x(), y + h, "backlog", team))
@@ -467,14 +481,14 @@ def lane_panel(board, team, y, h, items):
 
     if collapsed:
         shown_title = board._d_fit(title, title_font, gutter - 34)
-        canvas.create_text(12, y + 12, text=chevron, anchor="nw",
+        canvas.create_text(12, hy + 12, text=chevron, anchor="nw",
                            fill=chevron_colour, font=("Segoe UI", 10, "bold"))
-        canvas.create_text(28, y + 9, text=shown_title, anchor="nw",
+        canvas.create_text(28, hy + 9, text=shown_title, anchor="nw",
                            fill=title_colour, font=("Segoe UI", 10, "bold"))
-        board._d_hit((26, y + 5, min(
+        board._d_hit((26, hy + 5, min(
             gutter - 4, max(28, 28 + title_font.measure(shown_title) + 4)),
-            y + 27, "lane-title", team))
-        canvas.create_text(28, y + 30,
+            hy + 27, "lane-title", team))
+        canvas.create_text(28, hy + 30,
                            text=tr("planner.lane.stats",
                                    "{count} orders \u00b7 {hours}h",
                                    count=len(items), hours=hours_label),
@@ -489,20 +503,20 @@ def lane_panel(board, team, y, h, items):
         return
 
     shown_title = board._d_fit(title, title_font, gutter - 34)
-    canvas.create_text(12, y + 11, text=chevron, anchor="nw",
+    canvas.create_text(12, hy + 11, text=chevron, anchor="nw",
                        fill=chevron_colour, font=("Segoe UI", 10, "bold"))
-    canvas.create_text(28, y + 9, text=shown_title, anchor="nw",
+    canvas.create_text(28, hy + 9, text=shown_title, anchor="nw",
                        fill=title_colour, font=("Segoe UI", 10, "bold"))
-    board._d_hit((26, y + 5, min(
+    board._d_hit((26, hy + 5, min(
         gutter - 4, max(28, 28 + title_font.measure(shown_title) + 4)),
-        y + 27, "lane-title", team))
-    canvas.create_text(10, y + 30,
+        hy + 27, "lane-title", team))
+    canvas.create_text(10, hy + 30,
                        text=tr("planner.lane.technicians",
                                "TECHNICIANS").upper(),
                        anchor="nw", fill=P["accent"] if hovered else LIGHT_MUTED,
                        font=("Segoe UI", 7, "bold"))
-    roster_h = board._d_draw_roster(team, 10, y + LANE_ROSTER_Y, gutter - 20)
-    stats_y = y + LANE_ROSTER_Y + roster_h + LANE_STATS_GAP
+    roster_h = board._d_draw_roster(team, 10, hy + LANE_ROSTER_Y, gutter - 20)
+    stats_y = hy + LANE_ROSTER_Y + roster_h + LANE_STATS_GAP
     canvas.create_text(28, stats_y,
                        text=tr("planner.lane.stats",
                                "{count} orders \u00b7 {hours}h",

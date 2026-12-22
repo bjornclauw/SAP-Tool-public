@@ -6,7 +6,7 @@ import tkinter as tk
 
 from tools import planner_model as model
 from ui import ui_styles
-from ui.planner_board_paint import LANE_ROSTER_Y
+from ui.planner_board_paint import LANE_ROSTER_Y, lane_header_top
 from ui.planner_detail import (
     message_text,
 )
@@ -101,9 +101,11 @@ def close_roster_editor(board):
 
 def open_roster_editor(board, team, old=""):
     board._d_close_roster_editor()
-    lane_y = board._d_find_lane_y(team)
-    if lane_y is None:
+    lane = next(((ly, lh) for name, ly, lh in board._d_lanes()[0]
+                 if name == team), None)
+    if lane is None:
         return
+    lane_y, lane_h = lane
     chips, add, _height = board._d_roster_layout(team,
                                                  board._d_gutter() - 20)
     row_y = add[1]
@@ -111,7 +113,8 @@ def open_roster_editor(board, team, old=""):
         chip = next((c for c in chips if c[0] == old), None)
         if chip is not None:
             row_y = chip[3]
-    y = lane_y + LANE_ROSTER_Y + row_y
+    header_y = lane_header_top(board, team, lane_y, lane_h)
+    y = header_y + LANE_ROSTER_Y + row_y
     entry = tk.Entry(
         board._d_canvas, font=("Segoe UI", 9), bg=P["panel"],
         fg=LIGHT_TEXT, insertbackground=LIGHT_TEXT, relief="flat",

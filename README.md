@@ -1,5 +1,9 @@
 # SAP Work Order Tool
 
+## 2026.12.22.4 — 2026-12-22
+
+- In the Planner folded team column, rotated team names and their order counts now sit at the top of each lane and stay visible while scrolling a tall lane. Expanded team headers (technicians, order/hour stats and load bar) also stay sticky at the top of tall lanes while scrolling.
+
 ## 2026.12.22.3 — 2026-12-22
 
 - Planner's team header column can now fold to a narrow strip showing only a top expand arrow, rotated team names with their order-count badges pinned at the lane bottom; collapsed team rows no longer show a redundant Collapsed badge.
