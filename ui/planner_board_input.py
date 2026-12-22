@@ -812,8 +812,8 @@ def key_escape(board):
         board._d_layouts = None
         board._d_redraw()
         return "break"
-    if board._d_tech_pin is not None or board._d_tech_hover is not None:
-        board._d_tech_pin = None
+    if board._d_tech_pins or board._d_tech_hover is not None:
+        board._d_tech_pins.clear()
         board._d_tech_hover = None
         board._d_redraw()
         return "break"
@@ -965,7 +965,7 @@ def press(board, event):
         board._d_roster_remove(team, name)
     elif kind == "tech-add":
         board._d_open_roster_editor(data, old="")
-    elif kind == "lane":
+    elif kind in ("lane", "lane-title"):
         if data in board._d_collapsed:
             board._d_collapsed.remove(data)
         else:
@@ -1005,7 +1005,7 @@ def hover(board, event):
     hover_tech = (data[1] if kind in ("tech-hi", "tech-name", "tech-del")
                   else None)
     hover_day = data if kind == "day-header" else None
-    hover_lane = data if kind == "lane" else None
+    hover_lane = data if kind == "lane-title" else None
     changed = False
     if hover_tech != board._d_tech_hover:
         board._d_tech_hover = hover_tech
@@ -1023,6 +1023,7 @@ def hover(board, event):
         "resize-r": "sb_h_double_arrow",
         "card": "fleur",
         "lane": "hand2",
+        "lane-title": "hand2",
         "day-header": "hand2",
         "more": "hand2",
         "prio": "hand2",

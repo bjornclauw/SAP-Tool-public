@@ -56,12 +56,12 @@ def draw_roster(board, team, x0, y0, width):
     """Draw the technician subheader and register its inline hit targets."""
     canvas = board._d_canvas
     chips, add, height = board._d_roster_layout(team, width)
-    active_tech = board._d_highlight_tech()
+    active_techs = board._d_highlight_techs()
     for name, label, cx, cy, w in chips:
         x1, y1 = x0 + cx, y0 + cy
         x2, y2 = x1 + w, y1 + ROSTER_CHIP_H
         colour = board._d_tech_color(name)
-        marked = name == active_tech
+        marked = name in active_techs
         board._d_round_on(canvas, x1, y1, x2, y2, 6,
                          fill=colour if marked else P["chip"],
                          outline=colour if marked else P["card_border"])

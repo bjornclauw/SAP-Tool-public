@@ -1,5 +1,10 @@
 # SAP Work Order Tool
 
+## 2026.12.22.1 — 2026-12-22
+
+- Planner team headers now highlight and collapse or expand only when hovering or clicking the team name itself.
+- Several technician pills can be pinned at once, and hovering or pinning a technician highlights matching cards in both Week and Day view.
+
 ## 2026.12.21.8 — 2026-12-21
 
 - Planner technician pills use a slightly larger font, highlight a technician's cards when hovering anywhere on the pill, and keep the inline rename box aligned with the pill row.

@@ -41,6 +41,15 @@ def hours_text(hours):
     return text or "0"
 
 
+def tech_halo_color(board, task, active_techs):
+    if not active_techs:
+        return None
+    for name in task.get("techs") or ():
+        if name in active_techs:
+            return board._d_tech_color(name)
+    return None
+
+
 def round_on(board, canvas, x1, y1, x2, y2, radius, **kw):
     points = [
         x1 + radius, y1, x2 - radius, y1, x2, y1, x2, y1 + radius,
@@ -380,7 +389,6 @@ def lane_panel(board, team, y, h, items):
         board._d_round_on(canvas, 2, top + 1, gutter - 2,
                           header_bottom - 1, 8, fill=header_fill,
                           outline=header_outline, width=1)
-    board._d_hit((0, y, gutter, y + header_h, "lane", team))
     board._d_hit((gutter, y, board._d_days_x(), y + h, "backlog", team))
     chevron = "\u25b8" if collapsed else "\u25be"
     title = (tr("planner.lane.backlog_title", "{team} \u00b7 backlog",
@@ -401,11 +409,15 @@ def lane_panel(board, team, y, h, items):
         badge_x1 = max(28, badge_x2 - max(
             46, int(badge_font.measure(badge_text)) + 12))
         badge_y1, badge_y2 = y + 8, y + 22
+        shown_title = board._d_fit(title, title_font,
+                                   max(12, badge_x1 - 32))
         canvas.create_text(12, y + 12, text=chevron, anchor="nw",
                            fill=chevron_colour, font=("Segoe UI", 10, "bold"))
-        canvas.create_text(28, y + 9, text=board._d_fit(
-            title, title_font, max(12, badge_x1 - 32)), anchor="nw",
-            fill=title_colour, font=("Segoe UI", 10, "bold"))
+        canvas.create_text(28, y + 9, text=shown_title, anchor="nw",
+                           fill=title_colour, font=("Segoe UI", 10, "bold"))
+        board._d_hit((26, y + 5, min(
+            gutter - 4, max(28, 28 + title_font.measure(shown_title) + 4)),
+            y + 27, "lane-title", team))
         board._d_round_on(canvas, badge_x1, badge_y1, badge_x2, badge_y2, 5,
                           fill=P["accent"], outline="")
         canvas.create_text((badge_x1 + badge_x2) / 2,
@@ -426,11 +438,14 @@ def lane_panel(board, team, y, h, items):
                                font=("Segoe UI", 10, "bold"))
         return
 
+    shown_title = board._d_fit(title, title_font, gutter - 34)
     canvas.create_text(12, y + 11, text=chevron, anchor="nw",
                        fill=chevron_colour, font=("Segoe UI", 10, "bold"))
-    canvas.create_text(28, y + 9, text=board._d_fit(
-        title, title_font, gutter - 34), anchor="nw",
-        fill=title_colour, font=("Segoe UI", 10, "bold"))
+    canvas.create_text(28, y + 9, text=shown_title, anchor="nw",
+                       fill=title_colour, font=("Segoe UI", 10, "bold"))
+    board._d_hit((26, y + 5, min(
+        gutter - 4, max(28, 28 + title_font.measure(shown_title) + 4)),
+        y + 27, "lane-title", team))
     canvas.create_text(10, y + 30,
                        text=tr("planner.lane.technicians",
                                "TECHNICIANS").upper(),
@@ -934,7 +949,7 @@ def redraw(board):
     day_conflicts = board._d_day_conflict_map(board.planner_tasks) if day_mode else {}
     drag_conflict_ids = ({item["other_id"] for item in day_drag.get("conflicts", [])}
                          if day_drag else set())
-    active_tech = board._d_highlight_tech() if day_mode else None
+    active_techs = board._d_highlight_techs()
 
     info = None if day_mode else board._d_preview_info
     for index, (team, y, h) in enumerate(spans):
@@ -1024,9 +1039,7 @@ def redraw(board):
                     day_timeline_card(board, x1, y1, x2, y2, task, interval,
                                       ghost=True)
                     continue
-                halo = (board._d_tech_color(active_tech)
-                        if active_tech and active_tech in (task.get("techs") or [])
-                        else None)
+                halo = tech_halo_color(board, task, active_techs)
                 day_timeline_card(
                     board, x1, y1, x2, y2, task, interval,
                     selected=task["id"] in board._d_selection,
@@ -1053,6 +1066,7 @@ def redraw(board):
                                and col == span.first),
                 clip_right=bool(span and span.clipped_right
                                 and col == span.last),
+                halo_color=tech_halo_color(board, task, active_techs),
             )
 
         if day_mode and day_drag is not None:
@@ -1074,9 +1088,7 @@ def redraw(board):
                     "can_start": False, "can_stop": False,
                 })
                 conflict = bool(day_drag.get("conflicts"))
-                halo = (board._d_tech_color(active_tech)
-                        if active_tech and active_tech in (task.get("techs") or [])
-                        else None)
+                halo = tech_halo_color(board, task, active_techs)
                 day_timeline_card(board, ox1, oy1, ox2, oy2, task, interval,
                                   dragging=True, conflict=conflict,
                                   show_tech=False, halo_color=halo,
@@ -1123,7 +1135,9 @@ def redraw(board):
             dragging = bool(info and info.get("task_id") == task["id"])
             board._d_card(gutter + 7, y + pad + row * backlog_row_h,
                          board._d_backlog_w() - 14, task,
-                         dragging=dragging, anchor=False)
+                         dragging=dragging, anchor=False,
+                         halo_color=tech_halo_color(board, task,
+                                                     active_techs))
         open_backlog = board._d_more_meta.get((team, "backlog"))
         if open_backlog is not None:
             count, rows = open_backlog
@@ -1289,24 +1303,30 @@ def redraw(board):
         pass
 
 def card(board, x1, y1, card_w, task, span=None, day=None,
-         dragging=False, anchor=False, clip_left=None, clip_right=None):
+         dragging=False, anchor=False, clip_left=None, clip_right=None,
+         halo_color=None):
     if (board._d_mode == "day" and task.get("start_date") is not None
             and not model.in_team_backlog(task)):
         return day_card(board, x1, y1, card_w, task, span, dragging=dragging,
-                        anchor=anchor)
+                        anchor=anchor, halo_color=halo_color)
     return week_card(board, x1, y1, card_w, task, span, day=day,
                      dragging=dragging, anchor=anchor,
-                     clip_left=clip_left, clip_right=clip_right)
+                     clip_left=clip_left, clip_right=clip_right,
+                     halo_color=halo_color)
 
 
 def week_card(board, x1, y1, card_w, task, span=None, day=None,
-              dragging=False, anchor=False, clip_left=None, clip_right=None):
+              dragging=False, anchor=False, clip_left=None, clip_right=None,
+              halo_color=None):
     canvas = board._d_canvas
     height = board._d_card_h(task)
     tall = height > board.D_CARD_H
     selected = task["id"] in board._d_selection and not dragging
     outline, fill, thick = board._d_card_colors(
         task, selected, dragging=dragging, anchor=anchor)
+    if halo_color:
+        board._d_round(x1 - 3, y1 - 3, x1 + card_w + 3, y1 + height + 3,
+                       10, fill=halo_color, outline="")
     board._d_round(x1, y1, x1 + card_w, y1 + height, 7,
                    fill=fill, outline=outline, width=thick)
     canvas.create_rectangle(
@@ -1435,12 +1455,15 @@ def week_card(board, x1, y1, card_w, task, span=None, day=None,
 
 
 def day_card(board, x1, y1, card_w, task, span=None,
-             dragging=False, anchor=False):
+             dragging=False, anchor=False, halo_color=None):
     canvas = board._d_canvas
     height = board._d_day_card_h()
     selected = task["id"] in board._d_selection and not dragging
     outline, fill, thick = board._d_card_colors(
         task, selected, dragging=dragging, anchor=anchor)
+    if halo_color:
+        board._d_round(x1 - 3, y1 - 3, x1 + card_w + 3, y1 + height + 3,
+                       12, fill=halo_color, outline="")
     board._d_round(x1, y1, x1 + card_w, y1 + height, 9,
                    fill=fill, outline=outline, width=thick)
     canvas.create_rectangle(

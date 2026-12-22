@@ -145,7 +145,7 @@ class PlannerBoard(ctk.CTkFrame):
         self._d_day_pan_job = None
         self._d_board_scroll_job = None
         self._d_board_scroll_state = None
-        self._d_tech_pin: str | None = None
+        self._d_tech_pins: set[str] = set()
         self._d_tech_hover: str | None = None
         self._d_hover_day: date | None = None
         self._d_hover_lane: str | None = None
@@ -310,7 +310,7 @@ class PlannerBoard(ctk.CTkFrame):
         self._d_layouts = None
         self._d_selection = []
         self._d_selected = None
-        self._d_tech_pin = None
+        self._d_tech_pins.clear()
         self._d_tech_hover = None
         self._d_hover_lane = None
         self._d_render_detail()
@@ -1314,7 +1314,7 @@ class PlannerBoard(ctk.CTkFrame):
         self._d_rail_overlay = []
         self._d_more_open.clear()
         self._d_more_meta = {}
-        self._d_tech_pin = None
+        self._d_tech_pins.clear()
         self._d_tech_hover = None
         self._d_hover_day = None
         self._d_hover_lane = None
@@ -1439,8 +1439,9 @@ class PlannerBoard(ctk.CTkFrame):
                                           team, old, new)
         if ok:
             clean = " ".join(str(new).split())
-            if self._d_tech_pin == old:
-                self._d_tech_pin = clean
+            if old in self._d_tech_pins:
+                self._d_tech_pins.discard(old)
+                self._d_tech_pins.add(clean)
             if self._d_tech_hover == old:
                 self._d_tech_hover = None
             self._d_changed()
@@ -1450,8 +1451,7 @@ class PlannerBoard(ctk.CTkFrame):
         removed = model.roster_remove(self._d_roster, self.planner_tasks,
                                       team, name)
         if removed:
-            if self._d_tech_pin == name:
-                self._d_tech_pin = None
+            self._d_tech_pins.discard(name)
             if self._d_tech_hover == name:
                 self._d_tech_hover = None
             self._d_changed()
@@ -1939,15 +1939,18 @@ class PlannerBoard(ctk.CTkFrame):
     def _d_tech_color(self, name):
         return ui_styles.planner_tech_color(name)
 
-    def _d_highlight_tech(self):
-        """Technician currently highlighted by hover or a pinned roster dot."""
-        return self._d_tech_hover or self._d_tech_pin
+    def _d_highlight_techs(self) -> set[str]:
+        """Technicians highlighted by hover or any pinned roster pill."""
+        active = set(self._d_tech_pins)
+        if self._d_tech_hover:
+            active.add(self._d_tech_hover)
+        return active
 
     def _d_toggle_pin_tech(self, name):
-        if self._d_tech_pin == name:
-            self._d_tech_pin = None
+        if name in self._d_tech_pins:
+            self._d_tech_pins.discard(name)
         else:
-            self._d_tech_pin = name
+            self._d_tech_pins.add(name)
         self._d_tech_hover = None
         self._d_redraw()
 
