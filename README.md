@@ -1,5 +1,9 @@
 # SAP Work Order Tool
 
+## 2026.12.22.7 — 2026-12-22
+
+- Dragging a single card one place down in Planner's General backlog now lands exactly one slot lower instead of jumping two cards.
+
 ## 2026.12.22.6 — 2026-12-22
 
 - Dragging a multi-selection inside Planner's General backlog, or from the General backlog onto the board, now moves every selected card instead of only the dragged one.

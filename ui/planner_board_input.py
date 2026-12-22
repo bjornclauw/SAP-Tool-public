@@ -63,22 +63,29 @@ def rail_drop_index(board, y, task_id):
 
 
 def rail_group_drop_index(board, y, exclude_ids):
-    """Insertion index among the rail cards that will remain after the move."""
+    """Insertion index among the rail cards that will remain after the move.
+
+    Uses each remaining card's original row so moving one card down one slot
+    lands between its neighbours instead of jumping two slots.
+    """
     if not board._d_rail_open:
         return 0
     exclude = set(exclude_ids)
-    remaining = [task for task in board._d_rail_tasks()
-                 if task["id"] not in exclude]
+    tasks = board._d_rail_tasks()
     header_h = board.D_RAIL_HEADER
     slot = board.D_RAIL_SLOT
     card_h = board.D_RAIL_CARD_H
     index = 0
-    for row, _task in enumerate(remaining):
+    remaining_count = 0
+    for row, task in enumerate(tasks):
+        if task["id"] in exclude:
+            continue
+        remaining_count += 1
         centre = (header_h + 6 + row * slot - board._d_rail_offset
                   + card_h / 2)
         if y > centre:
             index += 1
-    return max(0, min(index, len(remaining)))
+    return max(0, min(index, remaining_count))
 
 
 def rail_index_at_y(board, y):
