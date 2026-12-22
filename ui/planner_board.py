@@ -68,7 +68,7 @@ class PlannerBoard(ctk.CTkFrame):
 
     D_GUTTER = 164
     D_GUTTER_COMPACT = 132
-    D_TEAM_COLUMN_FOLDED = 46
+    D_TEAM_COLUMN_FOLDED = 40
     D_BACKLOG = 148
     D_BACKLOG_COMPACT = 124
     D_BACKLOG_FOLDED = 40
@@ -883,6 +883,12 @@ class PlannerBoard(ctk.CTkFrame):
              and model.matches(t, self._filters, skip=("team",))],
             key=lambda t: (t.get("rail_rank", t.get("rank", 0)),
                            t["order"]))
+
+    def _d_team_card_count(self, team: str) -> int:
+        """Cards belonging to a team lane; general-backlog cards excluded."""
+        return sum(1 for task in self.planner_tasks
+                   if task.get("team") == team
+                   and not self._d_is_general_task(task))
 
     def _d_set_team(self, value):
         self._d_set_filter("team", value)

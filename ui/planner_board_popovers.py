@@ -203,8 +203,7 @@ def team_settings(board):
     scroller.pack(fill="both", expand=True, padx=10)
 
     def team_count(team):
-        return sum(1 for task in board.planner_tasks
-                   if task.get("team") == team)
+        return board._d_team_card_count(team)
 
     def build_rows():
         for child in scroller.winfo_children():

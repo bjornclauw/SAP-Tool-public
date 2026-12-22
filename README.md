@@ -1,5 +1,11 @@
 # SAP Work Order Tool
 
+## 2026.12.22.5 — 2026-12-22
+
+- In Planner, clicking the General backlog header text now folds or unfolds the rail, and the team-row chevron arrow is part of the clickable fold target.
+- The Planner TEAM header now shows a total card counter instead of helper text; the folded team and team-backlog headers share the same aligned arrow/count layout.
+- Planner's team, team-backlog and Teams modal counters now exclude cards in the general backlog.
+
 ## 2026.12.22.4 — 2026-12-22
 
 - In the Planner folded team column, rotated team names and their order counts now sit at the top of each lane and stay visible while scrolling a tall lane. Expanded team headers (technicians, order/hour stats and load bar) also stay sticky at the top of tall lanes while scrolling.

@@ -230,7 +230,6 @@
   "planner.teams.cards": "{count} tarjetas",
   "planner.teams.hint": "Marque los equipos que aparecen como filas en el tablero. Cada equipo cargado desde IW38 se conserva aqu?; a?ada su propio c?digo de centro de trabajo abajo.",
   "planner.teams.title": "Equipos mostrados",
-  "planner.header.collapse": "clic para contraer",
   "planner.header.teams": "Equipos",
   "planner.card.more": "+{count} más",
   "planner.card.less": "Mostrar menos",

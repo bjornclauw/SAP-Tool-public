@@ -230,7 +230,6 @@
   "planner.teams.cards": "{count} cards",
   "planner.teams.hint": "Check the teams that appear as lanes on the board. Every team loaded from IW38 is kept here; add your own workplace code below.",
   "planner.teams.title": "Shown teams",
-  "planner.header.collapse": "click to collapse",
   "planner.header.teams": "Teams",
   "planner.card.more": "+{count} more",
   "planner.card.less": "Show less",

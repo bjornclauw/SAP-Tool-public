@@ -309,7 +309,7 @@ def rail_redraw(board):
     canvas.create_text(width - 16, 16, text="\u00b7\u00b7\u00b7",
                        anchor="ne", fill=P["rail_label"],
                        font=("Segoe UI", 12, "bold"))
-    board._d_rail_hit((0, 0, 28, header_h, "toggle", None))
+    board._d_rail_hit((0, 0, max(0, width - 34), header_h, "toggle", None))
     board._d_rail_hit((width - 34, 0, width, header_h, "settings", None))
 
     if board._d_rail_maxoff:
@@ -485,9 +485,9 @@ def lane_panel(board, team, y, h, items):
                            fill=chevron_colour, font=("Segoe UI", 10, "bold"))
         canvas.create_text(28, hy + 9, text=shown_title, anchor="nw",
                            fill=title_colour, font=("Segoe UI", 10, "bold"))
-        board._d_hit((26, hy + 5, min(
+        board._d_hit((8, hy + 4, min(
             gutter - 4, max(28, 28 + title_font.measure(shown_title) + 4)),
-            hy + 27, "lane-title", team))
+            hy + 29, "lane-title", team))
         canvas.create_text(28, hy + 30,
                            text=tr("planner.lane.stats",
                                    "{count} orders \u00b7 {hours}h",
@@ -507,9 +507,9 @@ def lane_panel(board, team, y, h, items):
                        fill=chevron_colour, font=("Segoe UI", 10, "bold"))
     canvas.create_text(28, hy + 9, text=shown_title, anchor="nw",
                        fill=title_colour, font=("Segoe UI", 10, "bold"))
-    board._d_hit((26, hy + 5, min(
+    board._d_hit((8, hy + 4, min(
         gutter - 4, max(28, 28 + title_font.measure(shown_title) + 4)),
-        hy + 27, "lane-title", team))
+        hy + 29, "lane-title", team))
     canvas.create_text(10, hy + 30,
                        text=tr("planner.lane.technicians",
                                "TECHNICIANS").upper(),
@@ -1278,16 +1278,21 @@ def redraw(board):
     canvas.create_rectangle(0, 0, board._d_days_x(), board.D_HEADER,
                             fill=LIGHT_PANEL, outline="")
     board._d_hit((0, 0, gutter, board.D_HEADER, "team-col-toggle", None))
+    total_cards = len(visible)
     if board._d_team_col_folded:
-        canvas.create_text(gutter / 2, board.D_HEADER / 2, text="\u25b8",
-                           anchor="center", fill=LIGHT_MUTED,
-                           font=("Segoe UI", 9))
+        cx = gutter / 2
+        canvas.create_text(cx, 18, text="\u25b8", anchor="center",
+                           fill=LIGHT_MUTED, font=("Segoe UI", 9))
+        canvas.create_text(cx, 38, text=f"{total_cards}", anchor="center",
+                           fill=P["accent"] if total_cards else LIGHT_MUTED,
+                           font=("Segoe UI", 10, "bold"))
     else:
         canvas.create_text(12, 12, text=tr("planner.header.team", "TEAM"),
                            anchor="nw", fill=LIGHT_MUTED,
                            font=("Segoe UI", 8, "bold"))
-        canvas.create_text(12, 30, text=tr("planner.header.collapse",
-                                           "click to collapse"),
+        canvas.create_text(12, 30,
+                           text=tr("planner.header.cards", "{count} cards",
+                                   count=total_cards),
                            anchor="nw", fill=P["faint"],
                            font=("Segoe UI", 8))
         team_btn_x2 = gutter - 6

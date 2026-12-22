@@ -230,7 +230,6 @@
   "planner.teams.cards": "{count} cartes",
   "planner.teams.hint": "Cochez les ?quipes qui apparaissent comme lignes sur le tableau. Chaque ?quipe charg?e depuis IW38 est conserv?e ici ; ajoutez votre propre code d?atelier ci-dessous.",
   "planner.teams.title": "?quipes affich?es",
-  "planner.header.collapse": "cliquer pour réduire",
   "planner.header.teams": "?quipes",
   "planner.card.more": "+{count} de plus",
   "planner.card.less": "Afficher moins",

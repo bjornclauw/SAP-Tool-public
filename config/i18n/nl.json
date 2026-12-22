@@ -230,7 +230,6 @@
   "planner.teams.cards": "{count} kaarten",
   "planner.teams.hint": "Vink de teams aan die als rijen op het bord verschijnen. Elk team dat uit IW38 geladen is blijft hier bewaard; voeg hieronder je eigen werkcentrumcode toe.",
   "planner.teams.title": "Getoonde teams",
-  "planner.header.collapse": "klik om in te klappen",
   "planner.header.teams": "Teams",
   "planner.card.more": "+{count} meer",
   "planner.card.less": "Minder tonen",
