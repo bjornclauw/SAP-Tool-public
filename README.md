@@ -1,5 +1,9 @@
 # SAP Work Order Tool
 
+## 2026.12.22.2 — 2026-12-22
+
+- SAP Import now applies any selected user status when creating a work order in SAP, not only 60RE.
+
 ## 2026.12.22.1 — 2026-12-22
 
 - Planner team headers now highlight and collapse or expand only when hovering or clicking the team name itself.

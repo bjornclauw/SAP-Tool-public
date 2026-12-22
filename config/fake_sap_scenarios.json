@@ -2264,6 +2264,126 @@
       {
         "kind": "SET_PROPERTY",
         "member": "selected",
+        "path": "wnd[1]/usr/tblSAPLBSVATC_E/radJ_STMAINT-ANWS[0,0]",
+        "value": "True"
+      },
+      {
+        "args": null,
+        "kind": "CALL_METHOD",
+        "member": "setFocus",
+        "path": "wnd[1]/usr/tblSAPLBSVATC_E/radJ_STMAINT-ANWS[0,0]"
+      },
+      {
+        "args": null,
+        "kind": "CALL_METHOD",
+        "member": "press",
+        "path": "wnd[1]/tbar[0]/btn[0]"
+      },
+      {
+        "args": null,
+        "kind": "CALL_METHOD",
+        "member": "press",
+        "path": "wnd[0]/usr/subSUB_ALL:SAPLCOIH:3001/ssubSUB_LEVEL:SAPLCOIH:1100/subSUB_KOPF:SAPLCOIH:1102/btn%#AUTOTEXT001"
+      },
+      {
+        "kind": "SET_PROPERTY",
+        "member": "selected",
+        "path": "wnd[1]/usr/tblSAPLBSVATC_E/radJ_STMAINT-ANWS[0,1]",
+        "value": "True"
+      },
+      {
+        "args": null,
+        "kind": "CALL_METHOD",
+        "member": "setFocus",
+        "path": "wnd[1]/usr/tblSAPLBSVATC_E/radJ_STMAINT-ANWS[0,1]"
+      },
+      {
+        "args": null,
+        "kind": "CALL_METHOD",
+        "member": "press",
+        "path": "wnd[1]/tbar[0]/btn[0]"
+      },
+      {
+        "args": null,
+        "kind": "CALL_METHOD",
+        "member": "press",
+        "path": "wnd[0]/usr/subSUB_ALL:SAPLCOIH:3001/ssubSUB_LEVEL:SAPLCOIH:1100/subSUB_KOPF:SAPLCOIH:1102/btn%#AUTOTEXT001"
+      },
+      {
+        "kind": "SET_PROPERTY",
+        "member": "selected",
+        "path": "wnd[1]/usr/tblSAPLBSVATC_E/radJ_STMAINT-ANWS[0,2]",
+        "value": "True"
+      },
+      {
+        "args": null,
+        "kind": "CALL_METHOD",
+        "member": "setFocus",
+        "path": "wnd[1]/usr/tblSAPLBSVATC_E/radJ_STMAINT-ANWS[0,2]"
+      },
+      {
+        "args": null,
+        "kind": "CALL_METHOD",
+        "member": "press",
+        "path": "wnd[1]/tbar[0]/btn[0]"
+      },
+      {
+        "args": null,
+        "kind": "CALL_METHOD",
+        "member": "press",
+        "path": "wnd[0]/usr/subSUB_ALL:SAPLCOIH:3001/ssubSUB_LEVEL:SAPLCOIH:1100/subSUB_KOPF:SAPLCOIH:1102/btn%#AUTOTEXT001"
+      },
+      {
+        "kind": "SET_PROPERTY",
+        "member": "selected",
+        "path": "wnd[1]/usr/tblSAPLBSVATC_E/radJ_STMAINT-ANWS[0,3]",
+        "value": "True"
+      },
+      {
+        "args": null,
+        "kind": "CALL_METHOD",
+        "member": "setFocus",
+        "path": "wnd[1]/usr/tblSAPLBSVATC_E/radJ_STMAINT-ANWS[0,3]"
+      },
+      {
+        "args": null,
+        "kind": "CALL_METHOD",
+        "member": "press",
+        "path": "wnd[1]/tbar[0]/btn[0]"
+      },
+      {
+        "args": null,
+        "kind": "CALL_METHOD",
+        "member": "press",
+        "path": "wnd[0]/usr/subSUB_ALL:SAPLCOIH:3001/ssubSUB_LEVEL:SAPLCOIH:1100/subSUB_KOPF:SAPLCOIH:1102/btn%#AUTOTEXT001"
+      },
+      {
+        "kind": "SET_PROPERTY",
+        "member": "selected",
+        "path": "wnd[1]/usr/tblSAPLBSVATC_E/radJ_STMAINT-ANWS[0,4]",
+        "value": "True"
+      },
+      {
+        "args": null,
+        "kind": "CALL_METHOD",
+        "member": "setFocus",
+        "path": "wnd[1]/usr/tblSAPLBSVATC_E/radJ_STMAINT-ANWS[0,4]"
+      },
+      {
+        "args": null,
+        "kind": "CALL_METHOD",
+        "member": "press",
+        "path": "wnd[1]/tbar[0]/btn[0]"
+      },
+      {
+        "args": null,
+        "kind": "CALL_METHOD",
+        "member": "press",
+        "path": "wnd[0]/usr/subSUB_ALL:SAPLCOIH:3001/ssubSUB_LEVEL:SAPLCOIH:1100/subSUB_KOPF:SAPLCOIH:1102/btn%#AUTOTEXT001"
+      },
+      {
+        "kind": "SET_PROPERTY",
+        "member": "selected",
         "path": "wnd[1]/usr/tblSAPLBSVATC_E/radJ_STMAINT-ANWS[0,5]",
         "value": "True"
       },
@@ -2272,6 +2392,54 @@
         "kind": "CALL_METHOD",
         "member": "setFocus",
         "path": "wnd[1]/usr/tblSAPLBSVATC_E/radJ_STMAINT-ANWS[0,5]"
+      },
+      {
+        "args": null,
+        "kind": "CALL_METHOD",
+        "member": "press",
+        "path": "wnd[1]/tbar[0]/btn[0]"
+      },
+      {
+        "args": null,
+        "kind": "CALL_METHOD",
+        "member": "press",
+        "path": "wnd[0]/usr/subSUB_ALL:SAPLCOIH:3001/ssubSUB_LEVEL:SAPLCOIH:1100/subSUB_KOPF:SAPLCOIH:1102/btn%#AUTOTEXT001"
+      },
+      {
+        "kind": "SET_PROPERTY",
+        "member": "selected",
+        "path": "wnd[1]/usr/tblSAPLBSVATC_E/radJ_STMAINT-ANWS[0,6]",
+        "value": "True"
+      },
+      {
+        "args": null,
+        "kind": "CALL_METHOD",
+        "member": "setFocus",
+        "path": "wnd[1]/usr/tblSAPLBSVATC_E/radJ_STMAINT-ANWS[0,6]"
+      },
+      {
+        "args": null,
+        "kind": "CALL_METHOD",
+        "member": "press",
+        "path": "wnd[1]/tbar[0]/btn[0]"
+      },
+      {
+        "args": null,
+        "kind": "CALL_METHOD",
+        "member": "press",
+        "path": "wnd[0]/usr/subSUB_ALL:SAPLCOIH:3001/ssubSUB_LEVEL:SAPLCOIH:1100/subSUB_KOPF:SAPLCOIH:1102/btn%#AUTOTEXT001"
+      },
+      {
+        "kind": "SET_PROPERTY",
+        "member": "selected",
+        "path": "wnd[1]/usr/tblSAPLBSVATC_E/radJ_STMAINT-ANWS[0,7]",
+        "value": "True"
+      },
+      {
+        "args": null,
+        "kind": "CALL_METHOD",
+        "member": "setFocus",
+        "path": "wnd[1]/usr/tblSAPLBSVATC_E/radJ_STMAINT-ANWS[0,7]"
       },
       {
         "args": null,
