@@ -220,7 +220,6 @@
   "planner.rail.count": "{count} cartes",
   "planner.lane.stats": "{count} ordres · {hours} h",
   "planner.lane.high": "{count} haute priorité",
-  "planner.lane.collapsed": "Réduit",
   "planner.header.single": " · jour unique",
   "planner.header.team": "ÉQUIPE",
   "planner.teams.window": "?quipes sur le tableau",

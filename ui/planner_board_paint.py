@@ -29,6 +29,10 @@ LANE_HEADER_PAD = 6
 
 def lane_header_height(board, team):
     """Height of a team lane's clickable header block."""
+    if board._d_team_col_folded:
+        if team in board._d_collapsed:
+            return board.D_LANE_COLLAPSED_FOLDED
+        return 0
     if team in board._d_collapsed:
         return board.D_LANE_COLLAPSED
     roster_h = board._d_roster_layout(team, board._d_gutter() - 20)[2]
@@ -367,6 +371,61 @@ def board_ghost(board, x, y, task):
         x + 21, y + 27, text=board._d_truncate(label, 138),
         anchor="w", fill=LIGHT_TEXT, font=("Segoe UI", 8)))
 
+def folded_team_cell(board, canvas, team, y, h, items, collapsed, gutter, top):
+    """Narrow folded team column: rotated name and a bottom-pinned count."""
+    hovered = team == getattr(board, "_d_hover_lane", None)
+    if y + h > top + 2:
+        board._d_round_on(
+            canvas, 2, top + 1, gutter - 2, y + h - 1, 8,
+            fill=P["accent_soft"] if hovered else LIGHT_PANEL,
+            outline=P["accent"] if hovered else P["card_border"], width=1)
+    board._d_hit((gutter, y, board._d_days_x(), y + h, "backlog", team))
+    title_font = tkfont.Font(family="Segoe UI", size=10, weight="bold")
+    count_font = tkfont.Font(family="Segoe UI", size=9, weight="bold")
+    count = len(items)
+    badge_h = 20
+    badge_w = max(28, int(count_font.measure(str(count))) + 14)
+    count_cy = y + h - 9 - badge_h / 2
+    count_top = count_cy - badge_h / 2
+    top_pad = 6
+    gap = 4
+    name_room = max(12, (count_top - gap) - (top + top_pad))
+    shown = board._d_fit(team, title_font, name_room)
+    name_len = title_font.measure(shown)
+    min_cy = top + top_pad + name_len / 2
+    max_cy = count_top - gap - name_len / 2
+    if max_cy < min_cy:
+        max_cy = min_cy
+    name_cy = min(max(y + h / 2, min_cy), max_cy)
+    cx = gutter / 2
+    canvas.create_text(cx, name_cy, text=shown, angle=90,
+                       anchor="center",
+                       fill=P["accent"] if hovered else LIGHT_TEXT,
+                       font=title_font)
+    board._d_hit((cx - 10, name_cy - name_len / 2,
+                  cx + 10, name_cy + name_len / 2,
+                  "lane-title", team))
+    board._d_round_on(
+        canvas, cx - badge_w / 2, count_cy - badge_h / 2,
+        cx + badge_w / 2, count_cy + badge_h / 2, 7,
+        fill=P["accent_soft"] if count else P["chip"],
+        outline=P["card_border"], width=1)
+    canvas.create_text(cx, count_cy, text=str(count), anchor="center",
+                       fill=P["accent"] if count else LIGHT_MUTED,
+                       font=count_font)
+    if board._d_backlog_folded:
+        backlog = [t for t in items if model.in_team_backlog(t)]
+        folded_x = gutter + board._d_backlog_w() / 2
+        canvas.create_text(folded_x, y + 24, text=str(len(backlog)),
+                           anchor="center",
+                           fill=P["rail_count"] if backlog else LIGHT_MUTED,
+                           font=("Segoe UI", 10, "bold"))
+        canvas.create_text(folded_x, y + 40, text="\u25b8", anchor="center",
+                           fill=LIGHT_MUTED, font=("Segoe UI", 9))
+    if collapsed:
+        board._d_collapsed_strip(items, y, h)
+
+
 def lane_panel(board, team, y, h, items):
     canvas = board._d_canvas
     gutter = board._d_gutter()
@@ -378,6 +437,10 @@ def lane_panel(board, team, y, h, items):
                             fill=P["rail"] if general else P["lane"],
                             outline=P["rail_border"] if general else "")
     collapsed = team in board._d_collapsed
+    if board._d_team_col_folded:
+        folded_team_cell(board, canvas, team, y, h, items, collapsed,
+                         gutter, top)
+        return
     header_h = min(h, lane_header_height(board, team))
     header_bottom = min(y + header_h, y + h)
     hovered = team == getattr(board, "_d_hover_lane", None)
@@ -403,14 +466,7 @@ def lane_panel(board, team, y, h, items):
     chevron_colour = P["accent"] if hovered or collapsed else LIGHT_MUTED
 
     if collapsed:
-        badge_font = tkfont.Font(family="Segoe UI", size=6, weight="bold")
-        badge_text = tr("planner.lane.collapsed", "Collapsed").upper()
-        badge_x2 = gutter - 6
-        badge_x1 = max(28, badge_x2 - max(
-            46, int(badge_font.measure(badge_text)) + 12))
-        badge_y1, badge_y2 = y + 8, y + 22
-        shown_title = board._d_fit(title, title_font,
-                                   max(12, badge_x1 - 32))
+        shown_title = board._d_fit(title, title_font, gutter - 34)
         canvas.create_text(12, y + 12, text=chevron, anchor="nw",
                            fill=chevron_colour, font=("Segoe UI", 10, "bold"))
         canvas.create_text(28, y + 9, text=shown_title, anchor="nw",
@@ -418,12 +474,6 @@ def lane_panel(board, team, y, h, items):
         board._d_hit((26, y + 5, min(
             gutter - 4, max(28, 28 + title_font.measure(shown_title) + 4)),
             y + 27, "lane-title", team))
-        board._d_round_on(canvas, badge_x1, badge_y1, badge_x2, badge_y2, 5,
-                          fill=P["accent"], outline="")
-        canvas.create_text((badge_x1 + badge_x2) / 2,
-                           (badge_y1 + badge_y2) / 2,
-                           text=badge_text, anchor="center",
-                           fill=P["accent_ink"], font=badge_font)
         canvas.create_text(28, y + 30,
                            text=tr("planner.lane.stats",
                                    "{count} orders \u00b7 {hours}h",
@@ -508,13 +558,14 @@ def collapsed_strip(board, items, y, h):
             cx = x + 14 + offset * 12
             canvas.create_oval(cx - 3, y + 32, cx + 3, y + 38,
                                fill=colour, outline="")
-    high = sum(1 for task in items if task["priority"] == "1")
-    canvas.create_text(28, y + 46,
-                       text=tr("planner.lane.high", "{count} high priority",
-                               count=high),
-                       anchor="nw",
-                       fill=P["rail_count"] if high else P["faint"],
-                       font=("Segoe UI", 8))
+    if not board._d_team_col_folded:
+        high = sum(1 for task in items if task["priority"] == "1")
+        canvas.create_text(28, y + 46,
+                           text=tr("planner.lane.high",
+                                   "{count} high priority", count=high),
+                           anchor="nw",
+                           fill=P["rail_count"] if high else P["faint"],
+                           font=("Segoe UI", 8))
 
 DIM_CONNECTOR = "#cfd6e2"
 
@@ -1212,21 +1263,29 @@ def redraw(board):
 
     canvas.create_rectangle(0, 0, board._d_days_x(), board.D_HEADER,
                             fill=LIGHT_PANEL, outline="")
-    canvas.create_text(12, 12, text=tr("planner.header.team", "TEAM"),
-                       anchor="nw", fill=LIGHT_MUTED,
-                       font=("Segoe UI", 8, "bold"))
-    canvas.create_text(12, 30, text=tr("planner.header.collapse",
-                                       "click to collapse"),
-                       anchor="nw", fill=P["faint"], font=("Segoe UI", 8))
-    team_btn_x2 = gutter - 6
-    team_btn_x1 = team_btn_x2 - 46
-    board._d_round_on(canvas, team_btn_x1, 6, team_btn_x2, 24, 6,
-                      fill=P["chip"], outline=P["card_border"])
-    canvas.create_text((team_btn_x1 + team_btn_x2) / 2, 15,
-                       text=tr("planner.header.teams", "Teams"),
-                       anchor="center", fill=P["title"],
-                       font=("Segoe UI", 7, "bold"))
-    board._d_hit((team_btn_x1, 4, team_btn_x2, 26, "team-settings", None))
+    board._d_hit((0, 0, gutter, board.D_HEADER, "team-col-toggle", None))
+    if board._d_team_col_folded:
+        canvas.create_text(gutter / 2, board.D_HEADER / 2, text="\u25b8",
+                           anchor="center", fill=LIGHT_MUTED,
+                           font=("Segoe UI", 9))
+    else:
+        canvas.create_text(12, 12, text=tr("planner.header.team", "TEAM"),
+                           anchor="nw", fill=LIGHT_MUTED,
+                           font=("Segoe UI", 8, "bold"))
+        canvas.create_text(12, 30, text=tr("planner.header.collapse",
+                                           "click to collapse"),
+                           anchor="nw", fill=P["faint"],
+                           font=("Segoe UI", 8))
+        team_btn_x2 = gutter - 6
+        team_btn_x1 = team_btn_x2 - 46
+        board._d_round_on(canvas, team_btn_x1, 6, team_btn_x2, 24, 6,
+                          fill=P["chip"], outline=P["card_border"])
+        canvas.create_text((team_btn_x1 + team_btn_x2) / 2, 15,
+                           text=tr("planner.header.teams", "Teams"),
+                           anchor="center", fill=P["title"],
+                           font=("Segoe UI", 7, "bold"))
+        board._d_hit((team_btn_x1, 4, team_btn_x2, 26,
+                      "team-settings", None))
     backlog_count = sum(1 for t in visible if model.in_team_backlog(t))
     if board._d_backlog_folded:
         cx = gutter + board._d_backlog_w() / 2

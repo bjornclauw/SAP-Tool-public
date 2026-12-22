@@ -220,7 +220,6 @@
   "planner.rail.count": "{count} kaarten",
   "planner.lane.stats": "{count} orders · {hours}u",
   "planner.lane.high": "{count} hoge prioriteit",
-  "planner.lane.collapsed": "Ingeklapt",
   "planner.header.single": " · enkele dag",
   "planner.header.team": "TEAM",
   "planner.teams.window": "Teams op het bord",

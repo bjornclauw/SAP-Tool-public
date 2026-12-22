@@ -220,7 +220,6 @@
   "planner.rail.count": "{count} tarjetas",
   "planner.lane.stats": "{count} órdenes · {hours} h",
   "planner.lane.high": "{count} de prioridad alta",
-  "planner.lane.collapsed": "Contraído",
   "planner.header.single": " · un solo día",
   "planner.header.team": "EQUIPO",
   "planner.teams.window": "Equipos en el tablero",

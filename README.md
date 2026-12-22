@@ -1,5 +1,9 @@
 # SAP Work Order Tool
 
+## 2026.12.22.3 — 2026-12-22
+
+- Planner's team header column can now fold to a narrow strip showing only a top expand arrow, rotated team names with their order-count badges pinned at the lane bottom; collapsed team rows no longer show a redundant Collapsed badge.
+
 ## 2026.12.22.2 — 2026-12-22
 
 - SAP Import now applies any selected user status when creating a work order in SAP, not only 60RE.

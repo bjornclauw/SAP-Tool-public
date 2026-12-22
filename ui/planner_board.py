@@ -68,12 +68,14 @@ class PlannerBoard(ctk.CTkFrame):
 
     D_GUTTER = 164
     D_GUTTER_COMPACT = 132
+    D_TEAM_COLUMN_FOLDED = 46
     D_BACKLOG = 148
     D_BACKLOG_COMPACT = 124
     D_BACKLOG_FOLDED = 40
     D_HEADER = 56
     D_LANE_PAD = 10
     D_LANE_COLLAPSED = 64
+    D_LANE_COLLAPSED_FOLDED = 100
     D_CAP = 3
     D_DAY_CAP = 8
     D_CARD_H = 56
@@ -188,6 +190,7 @@ class PlannerBoard(ctk.CTkFrame):
         self._d_selection: list[int] = []
         self._d_preview = []
         self._d_backlog_folded = bool(ui_state.get("backlog_folded"))
+        self._d_team_col_folded = bool(ui_state.get("team_col_folded"))
         self._d_rail_open = bool(ui_state.get("rail_open"))
         pref = ui_state.get("panel_collapsed")
         self._panel_pref: bool | None = pref if isinstance(pref, bool) else None
@@ -427,6 +430,8 @@ class PlannerBoard(ctk.CTkFrame):
         return self.D_BACKLOG_COMPACT if self._d_compact else self.D_BACKLOG
 
     def _d_gutter(self):
+        if self._d_team_col_folded:
+            return self.D_TEAM_COLUMN_FOLDED
         return self.D_GUTTER_COMPACT if self._d_compact else self.D_GUTTER
 
     def _d_days_x(self):
@@ -1255,6 +1260,7 @@ class PlannerBoard(ctk.CTkFrame):
                 "panel_collapsed": self._panel_pref,
                 "rail_open": self._d_rail_open,
                 "backlog_folded": self._d_backlog_folded,
+                "team_col_folded": self._d_team_col_folded,
                 "collapsed_lanes": sorted(self._d_collapsed),
                 "visible_weekdays": sorted(self._d_visible_weekdays),
                 **({"hidden_teams": sorted(self._d_hidden_teams)}
@@ -1954,6 +1960,14 @@ class PlannerBoard(ctk.CTkFrame):
         self._d_tech_hover = None
         self._d_redraw()
 
+    def _d_toggle_team_col(self):
+        self._d_close_roster_editor()
+        self._d_team_col_folded = not self._d_team_col_folded
+        self._d_hover_lane = None
+        self._d_layouts = None
+        self._d_redraw()
+        self._d_emit()
+
     def _d_set_density(self, value):
         if value not in ("compact", "comfort") or self._d_density == value:
             return
@@ -2032,7 +2046,8 @@ class PlannerBoard(ctk.CTkFrame):
         for team in self._d_teams():
             items = [t for t in visible if t["team"] == team]
             if team in self._d_collapsed:
-                layouts[team] = (items, [], {}, self.D_LANE_COLLAPSED)
+                layouts[team] = (items, [], {},
+                                 board_paint.lane_header_height(self, team))
                 continue
             placed, hidden = self._d_layout(items, team)
             header_h = board_paint.lane_header_height(self, team)

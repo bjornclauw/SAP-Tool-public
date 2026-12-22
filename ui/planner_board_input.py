@@ -972,6 +972,8 @@ def press(board, event):
             board._d_collapsed.add(data)
         board._d_redraw()
         board._d_emit()
+    elif kind == "team-col-toggle":
+        board._d_toggle_team_col()
     elif kind == "backlog-toggle":
         board._d_backlog_folded = not board._d_backlog_folded
         board._d_redraw()
@@ -1024,6 +1026,7 @@ def hover(board, event):
         "card": "fleur",
         "lane": "hand2",
         "lane-title": "hand2",
+        "team-col-toggle": "hand2",
         "day-header": "hand2",
         "more": "hand2",
         "prio": "hand2",
