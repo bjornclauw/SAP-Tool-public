@@ -1,5 +1,10 @@
 # SAP Work Order Tool
 
+## 2026.12.23.3 — 2026-12-23
+
+- Reloading SAP now reapplies the current SAP values over local board edits, keeping the replaced planned values restorable from the card detail.
+- Partial date restore keeps Planner cards valid with the stop date never before the start date.
+
 ## 2026.12.23.2 — 2026-12-23
 
 - Planner now shows SAP changes in a compact collapsible callout on the card detail; expand it to see the changed field, current SAP value, your planned value and change time, with a quick restore action per field.

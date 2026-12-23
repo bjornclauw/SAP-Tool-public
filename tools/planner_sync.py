@@ -251,9 +251,49 @@ def restore(card: dict, attrs: Sequence[str] | None = None, *,
         updated["fields"] = fields
         card["sap_sync"] = updated
     if times_touched:
+        start, stop = card.get("start_date"), card.get("stop_date")
+        if start is None and stop is not None:
+            card["start_date"] = stop
+            start = stop
+        if stop is None and start is not None:
+            card["stop_date"] = start
+            stop = start
+        if start is not None and stop is not None and stop < start:
+            card["stop_date"] = start
         model._repair_same_day_times(card)
     model.refresh_state(card)
     return restored
+
+
+def _auto_apply_sap_values(card: dict, loaded: Mapping[str, Any],
+                           attrs: Sequence[str],
+                           sync_at: str) -> tuple[list[SyncChange], bool]:
+    """Apply SAP values even when only the board had drifted from the baseline.
+
+    Returns the recorded board changes and whether the card baseline changed.
+    """
+    known = card.setdefault("known", model.snapshot(card))
+    changes: list[model.Change] = []
+    baseline_updated = False
+    for attr in attrs:
+        if attr not in known or attr not in loaded:
+            continue
+        sap = loaded.get(attr)
+        if model._same(attr, card.get(attr), sap):
+            if not model._same(attr, known.get(attr), sap):
+                known[attr] = _coerce(attr, sap)
+                baseline_updated = True
+            continue
+        changes.append(model.Change(attr, known.get(attr), sap))
+    if changes:
+        return _apply_sap_changes(card, changes, sync_at), True
+    had_conflict = bool(
+        card.get("sap_conflict") or card.get("sap_pending")
+        or card.get("sap_field") or card.get("sap_was") or card.get("sap_value"))
+    if baseline_updated or had_conflict:
+        _clear_conflict(card)
+        model.refresh_state(card)
+    return [], baseline_updated
 
 
 def merge_reload(existing: Iterable[dict],
@@ -287,10 +327,10 @@ def merge_reload(existing: Iterable[dict],
         seen_loaded.add(order)
         card = by_order.get(order)
         if card is not None:
-            diffs = reload_differences(card, raw, attrs)
             if auto_apply:
-                if diffs:
-                    applied = _apply_sap_changes(card, diffs, sync_at)
+                applied, _baseline_updated = _auto_apply_sap_values(
+                    card, raw, attrs, sync_at)
+                if applied:
                     result.applied.extend(applied)
                     if order not in result.updated_orders:
                         result.updated_orders.append(order)
@@ -298,6 +338,7 @@ def merge_reload(existing: Iterable[dict],
                         if order not in result.overwritten_orders:
                             result.overwritten_orders.append(order)
             else:
+                diffs = reload_differences(card, raw, attrs)
                 if _set_pending_conflict(card, diffs, attrs):
                     result.conflicts.append(order)
             continue
