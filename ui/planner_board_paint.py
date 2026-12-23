@@ -94,6 +94,11 @@ def state_badges(board, task, short=False):
             tr("planner.card.sap_short", "SAP") if short
             else tr("planner.state.sap_changed", "SAP changed"),
             P["conflict_soft"], P["conflict"], P["conflict"]))
+    if (task.get("sap_sync") or {}).get("fields"):
+        badges.append((
+            tr("planner.card.sap_short", "SAP") if short
+            else tr("planner.state.sap_updated", "SAP updated"),
+            P["accent_soft"], P["accent"], P["accent"]))
     if task.get("dirty"):
         if short:
             text = tr("planner.card.staged_short", "\u2191")
@@ -889,9 +894,12 @@ def day_timeline_card(board, x1, y1, x2, y2, task, interval, *,
         else:
             state_text = {"staged": tr("planner.card.staged_tag", "staged"),
                           "sap": tr("planner.card.sap_short", "SAP"),
+                          "sync": tr("planner.state.sap_updated",
+                                     "SAP updated"),
                           "new": tr("planner.card.new_tag", "new")}.get(
                 "staged" if task.get("dirty") else
                 "sap" if task.get("sap_conflict") else
+                "sync" if (task.get("sap_sync") or {}).get("fields") else
                 "new" if task.get("is_new") else "", "")
         state_w = (meta_font.measure(state_text) + 10
                    if state_text and visible_w >= 126 else 0)
@@ -925,6 +933,8 @@ def day_timeline_card(board, x1, y1, x2, y2, task, interval, *,
                          P["accent"] if task.get("is_draft") else
                          P["staged_text"] if task.get("dirty") else
                          P["conflict"] if task.get("sap_conflict") else
+                         P["accent"] if (task.get("sap_sync") or {}).get(
+                             "fields") else
                          P["new"] if task.get("is_new") else P["muted"])
             canvas.create_text(visible_right - (18 if clipped_right else 7),
                                chip_mid, text=state_text, anchor="e",

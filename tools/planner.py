@@ -10,11 +10,11 @@ scripts. SAP, COM and the sync backend are never touched here.
 
 from __future__ import annotations
 
-from datetime import date, timedelta
+from datetime import date, datetime, timedelta
 from pathlib import Path
 
 from core import i18n
-from tools import planner_import, planner_store
+from tools import planner_import, planner_store, planner_sync
 from tools import planner_model as model
 from tools.planner_data import PLANNER_TEAMS, PLANNER_USTATUS
 from ui import ui_styles
@@ -55,8 +55,8 @@ def preview_tasks(week_start: date | None = None) -> list[dict]:
     Cards get real dates in the workweek starting ``week_start`` (default: the
     current one): most inside the week, a few in the weeks around it so the
     outside-the-view handling is visible. A couple of cards are flagged "SAP
-    changed" or "new" and some carry sample attachment states, purely to show
-    those states; none of this comes from SAP.
+    changed" and some carry sample attachment states, purely to show those
+    states; none of this comes from SAP.
     """
     monday = week_start or model.workweek_start(date.today())
     day_pattern = [0, 0, 0, 0, 1, 1, 1, 2, 2, 3, 4, 4]
@@ -110,8 +110,6 @@ def preview_tasks(week_start: date | None = None) -> list[dict]:
         if i % 17 == 5:
             card.update(sap_conflict=True, sap_field="PRIOR",
                         sap_was=card["priority"], sap_value="1")
-        if i % 23 == 3:
-            card["is_new"] = True
         tasks.append(card)
     return tasks
 
@@ -419,7 +417,12 @@ class PlannerWindow(BaseToolWindow):
                       if attr in model.EDITABLE_ATTRS)
         was_seeded = self._seeded
         existing = [] if was_seeded else self.board.planner_tasks
-        merged = model.merge_reload(existing, result.cards, attrs)
+        initial = was_seeded or not any(
+            not card.get("is_draft") for card in existing)
+        merged = planner_sync.merge_reload(
+            existing, result.cards, attrs, initial=initial,
+            auto_apply=self.board.sap_auto_apply,
+            sync_id=datetime.now().isoformat(timespec="seconds"))
         self._seeded = False
         self.board.replace_tasks(merged.cards)
         sap_teams = [card.get("team") for card in result.cards]
@@ -446,3 +449,6 @@ class PlannerWindow(BaseToolWindow):
                        "{count} order(s) loaded from SAP",
                        count=len(result.cards)),
                 "success")
+        if not initial and (merged.applied or merged.conflicts
+                            or merged.added or merged.missing):
+            self.board.show_sync_result(merged)

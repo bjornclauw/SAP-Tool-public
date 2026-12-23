@@ -25,6 +25,7 @@ from typing import Any
 import customtkinter as ctk
 
 from tools import planner_model as model
+from tools import planner_sync
 from tools.planner_data import (
     DEFAULT_GENERAL_STATUS_FLOW,
     GENERAL_STATUS_FLOW_KEYS,
@@ -192,6 +193,7 @@ class PlannerBoard(ctk.CTkFrame):
         self._d_backlog_folded = bool(ui_state.get("backlog_folded"))
         self._d_team_col_folded = bool(ui_state.get("team_col_folded"))
         self._d_rail_open = bool(ui_state.get("rail_open"))
+        self._d_sap_auto_apply = bool(ui_state.get("sap_auto_apply", True))
         pref = ui_state.get("panel_collapsed")
         self._panel_pref: bool | None = pref if isinstance(pref, bool) else None
         self._d_collapsed = {str(t) for t in ui_state.get("collapsed_lanes", [])
@@ -694,6 +696,8 @@ class PlannerBoard(ctk.CTkFrame):
             on_commit=self._d_stage,
             on_revert=self._d_revert,
             on_clear_flag=self._d_clear_flag,
+            on_restore_sync=self._d_restore_sync,
+            on_resolve_conflict=self._d_resolve_conflict,
             on_collapse=lambda: self._d_set_panel_collapsed(True),
             on_escape=self._d_focus_canvas,
             on_bulk=self._d_bulk,
@@ -957,6 +961,9 @@ class PlannerBoard(ctk.CTkFrame):
         return {"staged": sum(1 for t in self.planner_tasks if t.get("dirty")),
                 "sap_changed": sum(1 for t in self.planner_tasks
                                    if t.get("sap_conflict")),
+                "sap_updated": sum(
+                    1 for t in self.planner_tasks
+                    if (t.get("sap_sync") or {}).get("fields")),
                 "new": sum(1 for t in self.planner_tasks if t.get("is_new")),
                 "draft": sum(1 for t in self.planner_tasks
                              if t.get("is_draft"))}
@@ -1127,6 +1134,9 @@ class PlannerBoard(ctk.CTkFrame):
 
         menu.add_command(label=tr("planner.reload", "Reload SAP"),
                          command=self._d_reload)
+        menu.add_command(label=tr("planner.sync.settings",
+                                  "SAP sync settings…"),
+                         command=self._d_sync_settings)
         menu.add_separator()
         dirty = len(self.dirty_tasks())
         menu.add_command(
@@ -1261,6 +1271,7 @@ class PlannerBoard(ctk.CTkFrame):
             "ui": {
                 "mode": self._d_mode,
                 "density": self._d_density,
+                "sap_auto_apply": self._d_sap_auto_apply,
                 "week_start": self._d_week.isoformat(),
                 "day": self._d_day.isoformat(),
                 "panel_collapsed": self._panel_pref,
@@ -1705,6 +1716,44 @@ class PlannerBoard(ctk.CTkFrame):
 
     def _d_team_settings(self):
         return board_popovers.team_settings(self)
+
+    def _d_sync_settings(self):
+        return board_popovers.sap_sync_settings(self)
+
+    @property
+    def sap_auto_apply(self) -> bool:
+        return bool(self._d_sap_auto_apply)
+
+    @sap_auto_apply.setter
+    def sap_auto_apply(self, value: bool) -> None:
+        self._d_sap_auto_apply = bool(value)
+        self._d_emit()
+
+    def show_sync_result(self, result) -> None:
+        return board_popovers.sap_sync_result(self, result)
+
+    def _d_restore_sync(self, task, attrs=None) -> None:
+        if planner_sync.restore(task, attrs):
+            self._d_changed()
+
+    def _d_resolve_conflict(self, task, action) -> None:
+        if planner_sync.resolve_conflict(task, action):
+            self._d_changed()
+
+    def undo_sync(self, result) -> bool:
+        by_order: dict[str, list[str]] = {}
+        for change in result.applied:
+            by_order.setdefault(change.order, []).append(change.attr)
+        changed = False
+        for task in self.planner_tasks:
+            order = str(task.get("order") or "").strip()
+            attrs = by_order.get(order)
+            if attrs:
+                changed = bool(planner_sync.restore(
+                    task, attrs, skip_changed=True)) or changed
+        if changed:
+            self._d_changed()
+        return changed
 
     # ---- lifecycle ---------------------------------------------------------------
 

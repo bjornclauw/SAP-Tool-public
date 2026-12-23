@@ -61,6 +61,7 @@ def field_label(spec: model.FieldSpec) -> str:
 def state_text(state: str) -> str:
     return tr(f"planner.state.{state}", {"staged": "Staged",
                                          "sap_changed": "SAP changed",
+                                         "sap_updated": "SAP updated",
                                          "new": "New",
                                          "draft": "Draft"}[state])
 
@@ -108,6 +109,8 @@ class PanelActions:
     on_commit: Callable[[dict, str, str], model.Check]
     on_revert: Callable[[dict, list[str] | None], None]
     on_clear_flag: Callable[[dict, str], None]
+    on_restore_sync: Callable[[dict, list[str] | None], None]
+    on_resolve_conflict: Callable[[dict, str], None]
     on_collapse: Callable[[], None]
     on_escape: Callable[[], None]
     on_bulk: Callable[[str, str], None]
@@ -368,25 +371,22 @@ class PlannerDetailPanel(ctk.CTkFrame):
         self.chip_labels = {
             "staged": self._chip("staged"),
             "sap_changed": self._chip("sap_changed"),
+            "sap_updated": self._chip("sap_updated"),
             "new": self._chip("new"),
             "draft": self._chip("draft"),
         }
         self.state_actions = ctk.CTkFrame(head, fg_color="transparent")
-        self.conflict_btn = ctk.CTkButton(
-            self.state_actions,
-            text=tr("planner.detail.keep_board", "Keep board value"),
-            height=20, corner_radius=6, fg_color=P["chip"],
-            hover_color=P["chip_hover"], text_color=P["text"], font=self.font_xs,
-            command=lambda: self._clear_flag("sap_conflict"))
         self.new_btn = ctk.CTkButton(
             self.state_actions, text=tr("planner.detail.clear_new",
-                                        "Clear marker"),
-            height=20, corner_radius=6, fg_color=P["chip"],
+                                        "Dismiss"),
+            height=20, width=80, corner_radius=6, fg_color=P["chip"],
             hover_color=P["chip_hover"], text_color=P["text"], font=self.font_xs,
             command=lambda: self._clear_flag("is_new"))
         self.conflict_label = ctk.CTkLabel(
             self.state_actions, text="", anchor="w", justify="left",
             wraplength=240, text_color=P["conflict"], font=self.font_xs)
+        self.sap_action_box = ctk.CTkFrame(self.state_actions,
+                                           fg_color="transparent")
         self.new_hint = ctk.CTkLabel(
             self.state_actions,
             text=tr("planner.detail.new_hint", "Added by the last reload."),
@@ -499,6 +499,7 @@ class PlannerDetailPanel(ctk.CTkFrame):
         soft = {
             "staged": (P["staged_soft"], P["staged_text"]),
             "sap_changed": (P["conflict_soft"], P["conflict"]),
+            "sap_updated": (P["accent_soft"], P["accent"]),
             "new": (P["new_soft"], P["new"]),
             "draft": (P["accent_soft"], P["accent"]),
         }
@@ -705,12 +706,99 @@ class PlannerDetailPanel(ctk.CTkFrame):
             if day is not None and not model.is_workday(day):
                 row.set_state(warning=message_text(model.Message("weekend")))
 
+    def _small_action_button(self, parent, text, command, *,
+                             primary=False, width=74):
+        return ctk.CTkButton(
+            parent, text=text, command=command, height=22, width=width,
+            corner_radius=6, font=self.font_xs,
+            fg_color=P["accent"] if primary else P["chip"],
+            hover_color=P["accent_hover"] if primary else P["chip_hover"],
+            text_color="#ffffff" if primary else P["text"])
+
+    def _clear_sap_actions(self) -> None:
+        for child in self.sap_action_box.winfo_children():
+            child.destroy()
+        self.sap_action_box.pack_forget()
+
+    def _build_sync_actions(self, task: dict,
+                            fields: dict[str, dict]) -> None:
+        box = self.sap_action_box
+        for attr in model.EDITABLE_ATTRS:
+            entry = fields.get(attr)
+            if not isinstance(entry, dict):
+                continue
+            spec = model.FIELD_BY_ATTR.get(attr)
+            label = field_label(spec) if spec else attr
+            was = model.display_value(attr, entry.get("known")) or UNPLANNED_DASH
+            now = model.display_value(attr, entry.get("sap")) or UNPLANNED_DASH
+            text = f"{label}: {was} \u2192 {now}"
+            had_local = bool(entry.get("had_local"))
+            if had_local:
+                mine = (model.display_value(attr, entry.get("board"))
+                        or UNPLANNED_DASH)
+                text += " \u00b7 " + tr(
+                    "planner.detail.sap_replaced",
+                    "replaced your {value}", value=mine)
+            row = ctk.CTkFrame(box, fg_color="transparent")
+            row.pack(fill="x", pady=1)
+            ctk.CTkLabel(
+                row, text=text, anchor="w", justify="left", wraplength=148,
+                text_color=P["conflict"] if had_local else P["text"],
+                font=self.font_xs).pack(side="left", fill="x", expand=True)
+            self._small_action_button(
+                row, tr("planner.detail.restore", "Restore"),
+                lambda t=task, a=attr: self._actions.on_restore_sync(t, [a]),
+            ).pack(side="right", padx=(4, 0))
+        box.pack(fill="x", pady=(0, 2))
+        self._small_action_button(
+            box, tr("planner.detail.restore_all", "Restore pre-sync values"),
+            lambda t=task: self._actions.on_restore_sync(t, None),
+            primary=True, width=180,
+        ).pack(anchor="w", pady=(3, 2))
+
+    def _build_pending_actions(self, task: dict,
+                               pending: dict[str, dict]) -> None:
+        box = self.sap_action_box
+        for attr in model.EDITABLE_ATTRS:
+            entry = pending.get(attr)
+            if not isinstance(entry, dict):
+                continue
+            spec = model.FIELD_BY_ATTR.get(attr)
+            label = field_label(spec) if spec else attr
+            was = model.display_value(attr, entry.get("known")) or UNPLANNED_DASH
+            now = model.display_value(attr, entry.get("sap")) or UNPLANNED_DASH
+            text = f"{label}: {was} \u2192 {now}"
+            mine = model.display_value(attr, task.get(attr)) or UNPLANNED_DASH
+            if not model._same(attr, task.get(attr), entry.get("known")):
+                text += " \u00b7 " + tr(
+                    "planner.detail.sap_your_value", "yours: {value}",
+                    value=mine)
+            ctk.CTkLabel(
+                box, text=text, anchor="w", justify="left", wraplength=240,
+                text_color=P["text"], font=self.font_xs
+            ).pack(fill="x", pady=1)
+        box.pack(fill="x", pady=(0, 2))
+        row = ctk.CTkFrame(box, fg_color="transparent")
+        row.pack(fill="x", pady=(3, 2))
+        self._small_action_button(
+            row, tr("planner.detail.use_sap", "Use SAP values"),
+            lambda t=task: self._actions.on_resolve_conflict(t, "use_sap"),
+            primary=True,
+        ).pack(side="left")
+        self._small_action_button(
+            row, tr("planner.detail.keep_mine", "Keep my values"),
+            lambda t=task: self._actions.on_resolve_conflict(t, "keep_mine"),
+        ).pack(side="left", padx=(4, 0))
+
     def _fill_state(self, task: dict) -> None:
         for chip in self.chip_labels.values():
             chip.pack_forget()
+        sync_fields = (task.get("sap_sync") or {}).get("fields") or {}
+        pending = task.get("sap_pending") or {}
         flags = (("draft", bool(task.get("is_draft"))),
                  ("staged", bool(task.get("dirty"))),
                  ("sap_changed", bool(task.get("sap_conflict"))),
+                 ("sap_updated", bool(sync_fields)),
                  ("new", bool(task.get("is_new"))))
         for state, on in flags:
             if on:
@@ -718,26 +806,36 @@ class PlannerDetailPanel(ctk.CTkFrame):
         self.conflict_label.pack_forget()
         self.new_hint.pack_forget()
         self.draft_hint.pack_forget()
-        self.conflict_btn.pack_forget()
         self.new_btn.pack_forget()
         self.state_actions.pack_forget()
-        if task.get("sap_conflict") or task.get("is_new") or task.get("is_draft"):
+        self._clear_sap_actions()
+        if (task.get("sap_conflict") or sync_fields or pending
+                or task.get("is_new") or task.get("is_draft")):
             self.state_actions.pack(fill="x", pady=(4, 0))
             if task.get("is_draft"):
                 self.draft_hint.pack(fill="x", pady=(0, 3))
-            if task.get("sap_conflict"):
+            if pending:
+                self.conflict_label.configure(text=tr(
+                    "planner.detail.sap_pending_title",
+                    "SAP changed these fields. Choose which values to keep."),
+                    text_color=P["conflict"])
+                self.conflict_label.pack(fill="x", pady=(0, 3))
+                self._build_pending_actions(task, pending)
+            elif task.get("sap_conflict"):
                 self.conflict_label.configure(text=tr(
                     "planner.detail.sap_changed",
                     "SAP changed silently: {field} {was} \u2192 {value}. "
                     "Your board value is written on Send.",
                     field=task.get("sap_field") or "?",
                     was=task.get("sap_was") or "?",
-                    value=task.get("sap_value") or "?"))
+                    value=task.get("sap_value") or "?"),
+                    text_color=P["conflict"])
                 self.conflict_label.pack(fill="x", pady=(0, 3))
-                self.conflict_btn.pack(fill="x", pady=(0, 2))
+            if sync_fields:
+                self._build_sync_actions(task, sync_fields)
             if task.get("is_new"):
                 self.new_hint.pack(fill="x", pady=(0, 3))
-                self.new_btn.pack(fill="x", pady=(0, 2))
+                self.new_btn.pack(anchor="w", pady=(0, 2))
 
     def _fill_technicians(self, task: dict) -> None:
         holder = self.tech_holder

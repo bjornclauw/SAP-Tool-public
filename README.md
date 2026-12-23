@@ -1,5 +1,11 @@
 # SAP Work Order Tool
 
+## 2026.12.23.1 — 2026-12-23
+
+- Planner reloads from SAP now update changed SAP values on the board automatically, while keeping planned values that were replaced as restorable changes in the card detail and sync result.
+- Planner has SAP sync settings in the actions menu. Auto-apply can be turned off; changed cards then let you choose between using SAP values or keeping your own values.
+- Planner's NEW markers now only mark orders added by a later reload, clear on the next reload, and are no longer shown on the initial import.
+
 ## 2026.12.22.8 — 2026-12-22
 
 - Dropping a card after reordering it in Planner's General backlog no longer briefly flashes the card back at its old position.

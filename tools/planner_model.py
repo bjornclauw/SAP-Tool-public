@@ -36,7 +36,7 @@ from typing import Any
 
 from tools.planner_data import PLANNER_TEAMS, PLANNER_USTATUS
 
-SCHEMA_VERSION = 4
+SCHEMA_VERSION = 5
 
 # --- SAP date/time mapping ---------------------------------------------------
 # Planned start/stop are two date + time pairs on the IW32 header:
@@ -789,121 +789,13 @@ def clone_draft(source: Mapping[str, Any], new_id: int) -> dict[str, Any]:
         "sap_field": "",
         "sap_was": "",
         "sap_value": "",
+        "sap_pending": {},
+        "sap_sync": {},
         "attachments": [],
     }
     card["known"] = snapshot(card)
     refresh_state(card)
     return card
-
-
-# --- reload merge ------------------------------------------------------------
-
-# LTEXT is not part of the IW38 export yet, so a reload cannot compare it.
-RELOAD_ATTRS: tuple[str, ...] = tuple(
-    attr for attr in EDITABLE_ATTRS if attr != "ltext")
-
-
-@dataclass
-class ReloadResult:
-    """Cards after merging a fresh SAP load, plus what changed in the merge."""
-
-    cards: list[dict]
-    added: list[str] = field(default_factory=list)
-    conflicts: list[str] = field(default_factory=list)
-    missing: list[str] = field(default_factory=list)
-
-
-def reload_differences(card: Mapping[str, Any],
-                       loaded: Mapping[str, Any],
-                       attrs: Sequence[str] = RELOAD_ATTRS) -> list[Change]:
-    """Fields where fresh SAP data differs from the card's known-good values."""
-    known = card.get("known") or {}
-    out = []
-    for attr in attrs:
-        if attr not in known or attr not in loaded:
-            continue
-        if not _same(attr, loaded.get(attr), known.get(attr)):
-            out.append(Change(attr, known.get(attr), loaded.get(attr)))
-    return out
-
-
-def _set_sap_conflict(card: dict, diffs: list[Change], attrs: Sequence[str]) -> bool:
-    """Record the first SAP difference, or clear an obsolete conflict flag."""
-    if diffs:
-        first = diffs[0]
-        spec = FIELD_BY_ATTR.get(first.attr)
-        card["sap_conflict"] = True
-        card["sap_field"] = spec.key if spec else first.attr
-        card["sap_was"] = display_value(first.attr, first.was)
-        card["sap_value"] = display_value(first.attr, first.now)
-        return True
-    if card.get("sap_conflict"):
-        previous_attr = next(
-            (attr for attr, spec in FIELD_BY_ATTR.items()
-             if spec.key == card.get("sap_field")), None)
-        if previous_attr is not None and previous_attr not in attrs:
-            return True
-    card["sap_conflict"] = False
-    card["sap_field"] = card["sap_was"] = card["sap_value"] = ""
-    return False
-
-
-def merge_reload(existing: Iterable[dict],
-                 loaded: Iterable[Mapping[str, Any]],
-                 attrs: Sequence[str] = RELOAD_ATTRS) -> ReloadResult:
-    """Merge a fresh IW38 load into the board by order number.
-
-    Existing cards keep their board values, layout, technicians and staged
-    state; a differing SAP value only sets the visible SAP-changed flag (the
-    board wins on Send). New orders are appended and marked ``is_new``. Cards
-    whose order is absent from the fresh load are never deleted.
-    """
-    existing_cards = list(existing)
-    by_order = {str(card.get("order") or "").strip(): card
-                for card in existing_cards
-                if not card.get("is_draft")
-                and str(card.get("order") or "").strip()}
-    next_rank = max((_int(card.get("rank", 0), 0)
-                     for card in existing_cards), default=-1) + 1
-    next_rail = max((_int(card.get("rail_rank", card.get("rank", 0)), 0)
-                     for card in existing_cards), default=-1) + 1
-    cards = list(existing_cards)
-    added: list[str] = []
-    conflicts: list[str] = []
-    seen_loaded: set[str] = set()
-
-    for raw in loaded or []:
-        if not isinstance(raw, Mapping):
-            continue
-        order = str(raw.get("order") or "").strip()
-        if not order or order in seen_loaded:
-            continue
-        seen_loaded.add(order)
-        card = by_order.get(order)
-        if card is not None:
-            diffs = reload_differences(card, raw, attrs)
-            if _set_sap_conflict(card, diffs, attrs):
-                conflicts.append(order)
-            continue
-        new_card = dict(raw)
-        new_card["is_new"] = True
-        new_card["sap_conflict"] = False
-        new_card["sap_field"] = new_card["sap_was"] = new_card["sap_value"] = ""
-        new_card["rank"] = next_rank
-        new_card["rail_rank"] = next_rail
-        new_card["day_ranks"] = normalise_day_ranks(
-            {}, new_card.get("start_date"), new_card.get("stop_date"),
-            next_rank)
-        next_rank += 1
-        next_rail += 1
-        cards.append(new_card)
-        by_order[order] = new_card
-        added.append(order)
-
-    missing = [str(card.get("order") or "").strip() for card in existing_cards
-               if not card.get("is_draft")
-               and str(card.get("order") or "").strip() not in seen_loaded]
-    return ReloadResult(cards, added, conflicts, missing)
 
 
 def display_value(attr: str, value: object) -> str:
@@ -1249,12 +1141,120 @@ def normalise_tasks(tasks: Iterable[object] | None,
             "sap_field": str(raw.get("sap_field") or ""),
             "sap_was": str(raw.get("sap_was") or ""),
             "sap_value": str(raw.get("sap_value") or ""),
+            "sap_pending": _normalise_sap_pending(raw.get("sap_pending")),
+            "sap_sync": _normalise_sap_sync(raw.get("sap_sync")),
             "attachments": normalise_attachments(raw.get("attachments")),
         }
         card["known"] = _known_from(raw.get("known"), card)
         refresh_state(card)
         result.append(card)
     return result
+
+
+def _coerce_field_value(attr: str, value: object) -> Any:
+    if attr in DATE_ATTRS:
+        return coerce_date(value)
+    if attr in TIME_ATTRS:
+        default = DAY_START_TIME if attr == "start_time" else DAY_END_TIME
+        return normalise_time(value, default)
+    if attr == "priority":
+        return normalise_priority(value)
+    return _norm_text(attr, value)
+
+
+def _normalise_sap_pending(raw: object) -> dict[str, dict[str, Any]]:
+    out: dict[str, dict[str, Any]] = {}
+    if not isinstance(raw, Mapping):
+        return out
+    for attr in EDITABLE_ATTRS:
+        entry = raw.get(attr)
+        if not isinstance(entry, Mapping):
+            continue
+        if "known" not in entry or "sap" not in entry:
+            continue
+        out[attr] = {
+            "known": _coerce_field_value(attr, entry.get("known")),
+            "sap": _coerce_field_value(attr, entry.get("sap")),
+            "had_local": bool(entry.get("had_local")),
+        }
+    return out
+
+
+def _normalise_sap_sync(raw: object) -> dict[str, Any]:
+    if not isinstance(raw, Mapping):
+        return {}
+    raw_fields = raw.get("fields")
+    fields: dict[str, dict[str, Any]] = {}
+    if isinstance(raw_fields, Mapping):
+        for attr in EDITABLE_ATTRS:
+            entry = raw_fields.get(attr)
+            if not isinstance(entry, Mapping):
+                continue
+            if not all(key in entry for key in ("board", "known", "sap")):
+                continue
+            fields[attr] = {
+                "board": _coerce_field_value(attr, entry.get("board")),
+                "known": _coerce_field_value(attr, entry.get("known")),
+                "sap": _coerce_field_value(attr, entry.get("sap")),
+                "had_local": bool(entry.get("had_local")),
+            }
+    if not fields:
+        return {}
+    out: dict[str, Any] = {"id": str(raw.get("id") or ""), "fields": fields}
+    if isinstance(raw.get("day_ranks"), Mapping):
+        out["day_ranks"] = {
+            str(key): _int(value, 0)
+            for key, value in raw["day_ranks"].items()}
+    return out
+
+
+def _serialise_sap_value(attr: str, value: object) -> object:
+    if attr in DATE_ATTRS:
+        return iso(value)
+    return value
+
+
+def _serialise_sap_pending(raw: object) -> dict[str, dict[str, Any]]:
+    out: dict[str, dict[str, Any]] = {}
+    if not isinstance(raw, Mapping):
+        return out
+    for attr in EDITABLE_ATTRS:
+        entry = raw.get(attr)
+        if not isinstance(entry, Mapping):
+            continue
+        out[attr] = {
+            "known": _serialise_sap_value(attr, entry.get("known")),
+            "sap": _serialise_sap_value(attr, entry.get("sap")),
+            "had_local": bool(entry.get("had_local")),
+        }
+    return out
+
+
+def _serialise_sap_sync(raw: object) -> dict[str, Any]:
+    if not isinstance(raw, Mapping):
+        return {}
+    raw_fields = raw.get("fields")
+    if not isinstance(raw_fields, Mapping) or not raw_fields:
+        return {}
+    fields = {}
+    for attr in EDITABLE_ATTRS:
+        entry = raw_fields.get(attr)
+        if not isinstance(entry, Mapping):
+            continue
+        fields[attr] = {
+            "board": _serialise_sap_value(attr, entry.get("board")),
+            "known": _serialise_sap_value(attr, entry.get("known")),
+            "sap": _serialise_sap_value(attr, entry.get("sap")),
+            "had_local": bool(entry.get("had_local")),
+        }
+    if not fields:
+        return {}
+    out: dict[str, Any] = {"id": str(raw.get("id") or ""), "fields": fields}
+    if isinstance(raw.get("day_ranks"), Mapping):
+        out["day_ranks"] = {
+            str(key): _int(value, 0)
+            for key, value in raw["day_ranks"].items()}
+    return out
 
 
 def _known_from(raw_known: object, card: Mapping[str, Any]) -> dict[str, Any]:
@@ -1290,6 +1290,8 @@ def serialise_tasks(cards: Iterable[Mapping[str, Any]]) -> list[dict[str, Any]]:
         item["techs"] = list(card.get("techs") or [])
         item["day_ranks"] = {str(key): _int(value, 0)
                              for key, value in (card.get("day_ranks") or {}).items()}
+        item["sap_pending"] = _serialise_sap_pending(card.get("sap_pending"))
+        item["sap_sync"] = _serialise_sap_sync(card.get("sap_sync"))
         item["attachments"] = [dict(a) for a in card.get("attachments") or []]
         known = card.get("known") or {}
         item["known"] = {attr: (iso(known[attr]) if attr in DATE_ATTRS
@@ -1301,7 +1303,7 @@ def serialise_tasks(cards: Iterable[Mapping[str, Any]]) -> list[dict[str, Any]]:
 
 # --- filters -----------------------------------------------------------------
 
-STATE_FILTERS = ("staged", "sap_changed", "new", "draft")
+STATE_FILTERS = ("staged", "sap_changed", "sap_updated", "new", "draft")
 
 
 @dataclass
@@ -1349,6 +1351,8 @@ def matches(card: Mapping[str, Any], filters: Filters,
     if filters.state and "state" not in skip:
         flag = {"staged": bool(card.get("dirty")),
                 "sap_changed": bool(card.get("sap_conflict")),
+                "sap_updated": bool(
+                    (card.get("sap_sync") or {}).get("fields")),
                 "new": bool(card.get("is_new")),
                 "draft": bool(card.get("is_draft"))}.get(filters.state, True)
         if not flag:

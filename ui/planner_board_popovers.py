@@ -11,6 +11,7 @@ from tools import planner_model as model
 from ui import ui_styles, window_chrome
 from ui.planner_detail import (
     card_order,
+    field_label,
     tr,
 )
 
@@ -274,6 +275,117 @@ def team_settings(board):
     win.update_idletasks()
     window_chrome.show_centered(win, ui_styles.SUPPORT_COLOR,
                                 board.winfo_toplevel())
+
+def sap_sync_settings(board):
+    win = ctk.CTkToplevel(board)
+    board._d_popovers.append(win)
+    win.withdraw()
+    win.title(tr("planner.sync.window", "SAP sync settings"))
+    win.geometry("430x230")
+    win.resizable(False, False)
+    win.configure(fg_color=LIGHT_PANEL)
+    ctk.CTkLabel(win, text=tr("planner.sync.title", "SAP sync"),
+                 text_color=LIGHT_TEXT, font=board.font_l
+                 ).pack(anchor="w", padx=16, pady=(14, 2))
+    ctk.CTkLabel(win, text=tr(
+        "planner.sync.hint",
+        "When enabled, changes read from SAP update the board automatically. "
+        "A planned value replaced by SAP can be restored from the card detail."),
+        text_color=LIGHT_MUTED, font=board.font_s, justify="left",
+        wraplength=380).pack(anchor="w", padx=16, pady=(0, 10))
+    auto_var = tk.BooleanVar(value=board.sap_auto_apply)
+    ctk.CTkCheckBox(
+        win, text=tr("planner.sync.auto_apply",
+                     "Apply SAP changes to the board automatically"),
+        variable=auto_var, onvalue=True, offvalue=False,
+        font=board.font_s, text_color=LIGHT_TEXT,
+        fg_color=P["accent"], hover_color=P["accent_hover"],
+    ).pack(anchor="w", padx=16, pady=4)
+    ctk.CTkLabel(win, text=tr(
+        "planner.sync.off_hint",
+        "When disabled, SAP changes stay flagged on the card until you choose "
+        "whether to use SAP or keep your value."),
+        text_color=LIGHT_MUTED, font=board.font_xs, justify="left",
+        wraplength=380).pack(anchor="w", padx=16, pady=(4, 0))
+    buttons = ctk.CTkFrame(win, fg_color="transparent")
+    buttons.pack(fill="x", padx=12, pady=10, side="bottom")
+    board._btn(buttons, tr("planner.cancel", "Cancel"), win.destroy,
+               90).pack(side="right", padx=4)
+
+    def apply():
+        board.sap_auto_apply = bool(auto_var.get())
+        win.destroy()
+
+    board._btn(buttons, tr("planner.apply", "Apply"), apply, 90,
+               primary=True).pack(side="right", padx=4)
+    win.update_idletasks()
+    window_chrome.show_centered(win, ui_styles.SUPPORT_COLOR,
+                                board.winfo_toplevel())
+
+
+def sap_sync_result(board, result):
+    win = popover(board, tr("planner.sync.result_window", "SAP sync complete"),
+                  "500x420")
+    ctk.CTkLabel(win, text=tr("planner.sync.result_title",
+                              "Board updated from SAP"),
+                 text_color=LIGHT_TEXT, font=board.font_l
+                 ).pack(anchor="w", padx=16, pady=(14, 2))
+    lines = [
+        tr("planner.sync.updated_count",
+           "{count} card(s) updated from SAP",
+           count=len(result.updated_orders)),
+    ]
+    if result.overwritten_orders:
+        lines.append(tr(
+            "planner.sync.overwritten_count",
+            "{count} planned edit(s) replaced — restorable",
+            count=len(result.overwritten_orders)))
+    if result.added:
+        lines.append(tr("planner.sync.added_count", "{count} new order(s)",
+                        count=len(result.added)))
+    if result.missing:
+        lines.append(tr("planner.sync.missing_count",
+                        "{count} order(s) not in SAP", count=len(result.missing)))
+    if result.conflicts:
+        lines.append(tr("planner.sync.conflict_count",
+                        "{count} card(s) with SAP changes to review",
+                        count=len(result.conflicts)))
+    for line in lines:
+        ctk.CTkLabel(win, text=line, anchor="w", text_color=LIGHT_MUTED,
+                     font=board.font_s).pack(fill="x", padx=16, pady=1)
+    scroller = ctk.CTkScrollableFrame(win, fg_color="transparent")
+    scroller.pack(fill="both", expand=True, padx=10, pady=(6, 4))
+    for change in result.applied:
+        spec = model.FIELD_BY_ATTR.get(change.attr)
+        label = field_label(spec) if spec else change.attr
+        was = model.display_value(change.attr, change.known_was) or "—"
+        now = model.display_value(change.attr, change.sap_now) or "—"
+        text = f"{change.order} · {label}: {was} → {now}"
+        if change.had_local_edit:
+            old_board = model.display_value(
+                change.attr, change.board_was) or "—"
+            text += " · " + tr("planner.sync.replaced_value",
+                               "replaced your {value}", value=old_board)
+        ctk.CTkLabel(scroller, text=text, anchor="w", justify="left",
+                     wraplength=430, text_color=P["conflict"]
+                     if change.had_local_edit else LIGHT_TEXT,
+                     font=board.font_xs).pack(fill="x", padx=6, pady=2)
+    buttons = ctk.CTkFrame(win, fg_color="transparent")
+    buttons.pack(fill="x", padx=12, pady=(4, 10), side="bottom")
+    board._btn(buttons, tr("planner.close", "Close"), win.destroy,
+               90).pack(side="right", padx=4)
+    if result.applied:
+        def undo():
+            board.undo_sync(result)
+            win.destroy()
+
+        board._btn(buttons, tr("planner.sync.undo_all", "Undo this sync"),
+                   undo, 130, primary=True).pack(side="right", padx=4)
+    win.update_idletasks()
+    window_chrome.show_centered(win, ui_styles.SUPPORT_COLOR,
+                                board.winfo_toplevel())
+    return win
+
 
 def popover(board, title, size="400x360"):
     win = ctk.CTkToplevel(board)
