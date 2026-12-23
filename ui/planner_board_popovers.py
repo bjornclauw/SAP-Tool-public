@@ -12,6 +12,7 @@ from ui import ui_styles, window_chrome
 from ui.planner_detail import (
     card_order,
     field_label,
+    sync_time_text,
     tr,
 )
 
@@ -358,14 +359,17 @@ def sap_sync_result(board, result):
     for change in result.applied:
         spec = model.FIELD_BY_ATTR.get(change.attr)
         label = field_label(spec) if spec else change.attr
-        was = model.display_value(change.attr, change.known_was) or "—"
         now = model.display_value(change.attr, change.sap_now) or "—"
-        text = f"{change.order} · {label}: {was} → {now}"
+        text = (f"{change.order} · {label}: " + tr(
+            "planner.detail.sap_now_short", "SAP {value}", value=now))
         if change.had_local_edit:
             old_board = model.display_value(
                 change.attr, change.board_was) or "—"
             text += " · " + tr("planner.sync.replaced_value",
                                "replaced your {value}", value=old_board)
+        when = sync_time_text(change.at)
+        if when:
+            text += f" · {when}"
         ctk.CTkLabel(scroller, text=text, anchor="w", justify="left",
                      wraplength=430, text_color=P["conflict"]
                      if change.had_local_edit else LIGHT_TEXT,

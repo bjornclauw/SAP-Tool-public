@@ -422,7 +422,7 @@ class PlannerWindow(BaseToolWindow):
         merged = planner_sync.merge_reload(
             existing, result.cards, attrs, initial=initial,
             auto_apply=self.board.sap_auto_apply,
-            sync_id=datetime.now().isoformat(timespec="seconds"))
+            sync_at=datetime.now().isoformat(timespec="seconds"))
         self._seeded = False
         self.board.replace_tasks(merged.cards)
         sap_teams = [card.get("team") for card in result.cards]

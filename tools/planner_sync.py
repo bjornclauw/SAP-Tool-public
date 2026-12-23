@@ -23,10 +23,10 @@ class SyncChange:
     order: str
     attr: str
     key: str
-    known_was: Any
     sap_now: Any
     board_was: Any = None
     had_local_edit: bool = False
+    at: str = ""
 
 
 @dataclass
@@ -121,9 +121,11 @@ def _apply_value(card: dict, attr: str, value: object) -> None:
         model._repair_same_day_times(card)
 
 
-def _record_sync(card: dict, diffs: list[model.Change], sync_id: str) -> list[SyncChange]:
+def _record_sync(card: dict, diffs: list[model.Change],
+                 sync_at: str) -> list[SyncChange]:
     existing = card.get("sap_sync") or {}
     fields = dict(existing.get("fields") or {})
+    known_before = card.get("known") or {}
     recorded: list[SyncChange] = []
     layout_changed = False
     old_day_ranks = existing.get("day_ranks")
@@ -136,28 +138,26 @@ def _record_sync(card: dict, diffs: list[model.Change], sync_id: str) -> list[Sy
             layout_changed = True
         had_local = not model._same(attr, old_board, change.was)
         prior = fields.get(attr)
-        if prior is not None and model._same(attr, old_board, prior.get("sap")):
+        if prior is not None and model._same(
+                attr, old_board, known_before.get(attr)):
             # Keep the earlier restore point while SAP keeps moving the field.
             board_was = prior.get("board")
-            known_was = prior.get("known", change.was)
             had_local = bool(prior.get("had_local")) or had_local
         else:
             board_was = _coerce(attr, old_board)
-            known_was = _coerce(attr, change.was)
+        at = sync_at or (prior.get("at", "") if prior else "")
         fields[attr] = {
             "board": board_was,
-            "known": known_was,
-            "sap": _coerce(attr, change.now),
             "had_local": had_local,
+            "at": at,
         }
         recorded.append(SyncChange(
             order=str(card.get("order") or "").strip(), attr=attr,
             key=(model.FIELD_BY_ATTR.get(attr).key
                  if model.FIELD_BY_ATTR.get(attr) else attr),
-            known_was=known_was, sap_now=_coerce(attr, change.now),
-            board_was=board_was, had_local_edit=had_local))
+            sap_now=_coerce(attr, change.now), board_was=board_was,
+            had_local_edit=had_local, at=at))
     card["sap_sync"] = {
-        "id": sync_id,
         "fields": fields,
         **({"day_ranks": old_day_ranks} if old_day_ranks is not None else {}),
     }
@@ -167,8 +167,8 @@ def _record_sync(card: dict, diffs: list[model.Change], sync_id: str) -> list[Sy
 
 
 def _apply_sap_changes(card: dict, diffs: list[model.Change],
-                       sync_id: str) -> list[SyncChange]:
-    recorded = _record_sync(card, diffs, sync_id)
+                       sync_at: str) -> list[SyncChange]:
+    recorded = _record_sync(card, diffs, sync_at)
     known = card["known"]
     for change in diffs:
         value = _coerce(change.attr, change.now)
@@ -225,9 +225,11 @@ def restore(card: dict, attrs: Sequence[str] | None = None, *,
     restored: list[str] = []
     layout_touched = False
     times_touched = False
+    known = card.get("known") or {}
     for attr in wanted:
         entry = fields[attr]
-        if skip_changed and not model._same(attr, card.get(attr), entry["sap"]):
+        if skip_changed and not model._same(
+                attr, card.get(attr), known.get(attr)):
             continue
         card[attr] = _coerce(attr, entry["board"])
         del fields[attr]
@@ -258,7 +260,7 @@ def merge_reload(existing: Iterable[dict],
                  loaded: Iterable[Mapping[str, Any]],
                  attrs: Sequence[str] = RELOAD_ATTRS,
                  *, initial: bool = False, auto_apply: bool = False,
-                 sync_id: str = "") -> SyncResult:
+                 sync_at: str = "") -> SyncResult:
     """Merge a fresh IW38 load into the board by order number."""
     existing_cards = list(existing)
     for card in existing_cards:
@@ -288,7 +290,7 @@ def merge_reload(existing: Iterable[dict],
             diffs = reload_differences(card, raw, attrs)
             if auto_apply:
                 if diffs:
-                    applied = _apply_sap_changes(card, diffs, sync_id)
+                    applied = _apply_sap_changes(card, diffs, sync_at)
                     result.applied.extend(applied)
                     if order not in result.updated_orders:
                         result.updated_orders.append(order)

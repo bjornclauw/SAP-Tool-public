@@ -17,7 +17,7 @@ from __future__ import annotations
 import tkinter as tk
 from collections.abc import Callable
 from dataclasses import dataclass
-from datetime import date, timedelta
+from datetime import date, datetime, timedelta
 
 import customtkinter as ctk
 
@@ -45,6 +45,17 @@ def card_order(task: dict) -> str:
     """Displayed order number; unsent draft copies have no SAP number yet."""
     return str(task.get("order") or "").strip() or tr(
         "planner.card.draft_order", "DRAFT")
+
+
+def sync_time_text(value: object) -> str:
+    """Display a stored sync timestamp as dd-mm-yyyy HH:MM."""
+    text = str(value or "").strip()
+    if not text:
+        return ""
+    try:
+        return datetime.fromisoformat(text).strftime("%d-%m-%Y %H:%M")
+    except ValueError:
+        return text
 
 
 def message_text(message: model.Message) -> str:
@@ -306,7 +317,12 @@ class PlannerDetailPanel(ctk.CTkFrame):
         self._task: dict | None = None
         self._busy = False
         self._att_signature: object = None
+        self._sap_callout_open = False
+        self._sap_callout_task = None
         self.font_xs = ctk.CTkFont("Segoe UI", 10, "bold")
+        self.font_meta = ctk.CTkFont("Segoe UI", 9)
+        self.font_meta_bold = ctk.CTkFont("Segoe UI", 9, "bold")
+        self.font_symbol = ctk.CTkFont("Segoe UI Symbol", 11)
         self.font_s = ctk.CTkFont("Segoe UI", 11)
         self.font_m = ctk.CTkFont("Segoe UI", 12)
         self.font_l = ctk.CTkFont("Segoe UI", 13, "bold")
@@ -720,41 +736,139 @@ class PlannerDetailPanel(ctk.CTkFrame):
             child.destroy()
         self.sap_action_box.pack_forget()
 
+    @staticmethod
+    def _short_cell(value: str, limit: int = 16) -> str:
+        text = str(value or "")
+        if len(text) <= limit:
+            return text
+        return text[:max(1, limit - 1)].rstrip() + "\u2026"
+
+    def _toggle_sap_callout(self) -> None:
+        self._sap_callout_open = not self._sap_callout_open
+        self.refresh()
+
     def _build_sync_actions(self, task: dict,
                             fields: dict[str, dict]) -> None:
+        ordered = [attr for attr in model.EDITABLE_ATTRS
+                   if isinstance(fields.get(attr), dict)]
+        if not ordered:
+            return
         box = self.sap_action_box
-        for attr in model.EDITABLE_ATTRS:
-            entry = fields.get(attr)
-            if not isinstance(entry, dict):
-                continue
+        self.sap_action_box.pack(fill="x", pady=(0, 2))
+        callout = ctk.CTkFrame(
+            box, fg_color=P["accent_soft"], corner_radius=8,
+            border_width=1, border_color=P["accent"])
+        callout.pack(fill="x", pady=(0, 2))
+        head = ctk.CTkFrame(callout, fg_color="transparent")
+        head.pack(fill="x", padx=8, pady=(6, 0))
+        count = len(ordered)
+        title = (tr("planner.detail.sap_callout_one",
+                    "Changed in SAP \u00b7 1 field")
+                 if count == 1 else tr(
+                     "planner.detail.sap_callout_many",
+                     "Changed in SAP \u00b7 {count} fields", count=count))
+        ctk.CTkLabel(
+            head, text=title, anchor="w", justify="left", wraplength=162,
+            text_color=P["accent"], font=self.font_xs
+        ).pack(side="left", fill="x", expand=True)
+        toggle_text = (
+            tr("planner.detail.sap_view_short", "View") if not
+            self._sap_callout_open else
+            tr("planner.detail.sap_hide_short", "Hide"))
+        toggle_text += " \u25b4" if self._sap_callout_open else " \u25be"
+        self._small_action_button(
+            head, toggle_text, self._toggle_sap_callout, width=58,
+        ).pack(side="right", padx=(4, 0))
+        restorable = [fields[attr] for attr in ordered]
+        raw_ats = [str(entry.get("at") or "").strip()
+                   for entry in restorable if entry.get("at")]
+        replaced = sum(1 for entry in restorable if entry.get("had_local"))
+        meta = []
+        if raw_ats:
+            meta.append(sync_time_text(max(raw_ats)))
+        if replaced:
+            meta.append(
+                tr("planner.detail.sap_callout_replaced_one",
+                   "1 planned value replaced") if replaced == 1 else tr(
+                    "planner.detail.sap_callout_replaced_many",
+                    "{count} planned values replaced", count=replaced))
+        if meta:
+            ctk.CTkLabel(
+                callout, text=" \u00b7 ".join(meta), anchor="w",
+                justify="left", wraplength=236,
+                text_color=P["conflict"] if replaced else P["muted"],
+                font=self.font_meta,
+            ).pack(fill="x", padx=8, pady=(1, 4 if not self._sap_callout_open
+                                            else 2))
+        if not self._sap_callout_open:
+            return
+        table = ctk.CTkFrame(callout, fg_color=P["panel"], corner_radius=6)
+        table.pack(fill="x", padx=8, pady=(0, 4))
+        table.grid_columnconfigure(0, weight=1, minsize=96)
+        table.grid_columnconfigure(1, minsize=56)
+        table.grid_columnconfigure(2, minsize=56)
+        table.grid_columnconfigure(3, minsize=26)
+        for col, text in (
+                (0, tr("planner.detail.sap_col_field", "Field")),
+                (1, tr("planner.detail.sap_col_now", "SAP now")),
+                (2, tr("planner.detail.sap_col_yours", "Yours"))):
+            ctk.CTkLabel(
+                table, text=text, anchor="w", text_color=P["muted"],
+                font=self.font_meta_bold
+            ).grid(row=0, column=col, sticky="w",
+                   padx=(6 if col == 0 else 2, 2), pady=(4, 3))
+        tk.Frame(table, height=1, bg=P["card_border"]).grid(
+            row=1, column=0, columnspan=4, sticky="ew", padx=6)
+        known = task.get("known") or {}
+        for row_offset, attr in enumerate(ordered):
+            row_index = 2 + row_offset * 2
+            entry = fields[attr]
             spec = model.FIELD_BY_ATTR.get(attr)
             label = field_label(spec) if spec else attr
-            was = model.display_value(attr, entry.get("known")) or UNPLANNED_DASH
-            now = model.display_value(attr, entry.get("sap")) or UNPLANNED_DASH
-            text = f"{label}: {was} \u2192 {now}"
-            had_local = bool(entry.get("had_local"))
-            if had_local:
-                mine = (model.display_value(attr, entry.get("board"))
-                        or UNPLANNED_DASH)
-                text += " \u00b7 " + tr(
-                    "planner.detail.sap_replaced",
-                    "replaced your {value}", value=mine)
-            row = ctk.CTkFrame(box, fg_color="transparent")
-            row.pack(fill="x", pady=1)
+            cell = ctk.CTkFrame(table, fg_color="transparent")
+            cell.grid(row=row_index, column=0, sticky="w", padx=(6, 2),
+                      pady=3)
             ctk.CTkLabel(
-                row, text=text, anchor="w", justify="left", wraplength=148,
-                text_color=P["conflict"] if had_local else P["text"],
-                font=self.font_xs).pack(side="left", fill="x", expand=True)
-            self._small_action_button(
-                row, tr("planner.detail.restore", "Restore"),
-                lambda t=task, a=attr: self._actions.on_restore_sync(t, [a]),
-            ).pack(side="right", padx=(4, 0))
-        box.pack(fill="x", pady=(0, 2))
+                cell, text=label, anchor="w", justify="left", wraplength=92,
+                text_color=P["text"], font=self.font_xs
+            ).pack(anchor="w")
+            when = sync_time_text(entry.get("at"))
+            if when:
+                ctk.CTkLabel(
+                    cell, text=when, anchor="w", text_color=P["muted"],
+                    font=self.font_meta
+                ).pack(anchor="w")
+            now = (model.display_value(attr, known.get(attr))
+                   or UNPLANNED_DASH)
+            ctk.CTkLabel(
+                table, text=self._short_cell(now, 10), anchor="w", width=54,
+                text_color=P["text"], font=self.font_meta
+            ).grid(row=row_index, column=1, sticky="nw", padx=2, pady=(5, 3))
+            had_local = bool(entry.get("had_local"))
+            yours = (model.display_value(attr, entry.get("board"))
+                     or UNPLANNED_DASH) if had_local else UNPLANNED_DASH
+            ctk.CTkLabel(
+                table, text=self._short_cell(yours, 10), anchor="w", width=54,
+                text_color=P["conflict"] if had_local else P["faint"],
+                font=self.font_meta
+            ).grid(row=row_index, column=2, sticky="nw", padx=2, pady=(5, 3))
+            ctk.CTkButton(
+                table, text="\u21ba", width=24, height=20, corner_radius=5,
+                font=self.font_symbol, fg_color=P["chip"],
+                hover_color=P["chip_hover"], text_color=P["text"],
+                command=lambda t=task, a=attr:
+                self._actions.on_restore_sync(t, [a]),
+            ).grid(row=row_index, column=3, sticky="e", padx=(2, 6), pady=3)
+            if row_offset < len(ordered) - 1:
+                tk.Frame(table, height=1, bg=P["card_border"]).grid(
+                    row=row_index + 1, column=0, columnspan=4, sticky="ew",
+                    padx=6)
         self._small_action_button(
-            box, tr("planner.detail.restore_all", "Restore pre-sync values"),
+            callout, tr("planner.detail.restore_all",
+                        "Restore pre-sync values"),
             lambda t=task: self._actions.on_restore_sync(t, None),
             primary=True, width=180,
-        ).pack(anchor="w", pady=(3, 2))
+        ).pack(anchor="w", padx=8, pady=(0, 6))
 
     def _build_pending_actions(self, task: dict,
                                pending: dict[str, dict]) -> None:
@@ -791,9 +905,15 @@ class PlannerDetailPanel(ctk.CTkFrame):
         ).pack(side="left", padx=(4, 0))
 
     def _fill_state(self, task: dict) -> None:
+        task_id = task.get("id")
+        if task_id != self._sap_callout_task:
+            self._sap_callout_task = task_id
+            self._sap_callout_open = False
         for chip in self.chip_labels.values():
             chip.pack_forget()
         sync_fields = (task.get("sap_sync") or {}).get("fields") or {}
+        if not sync_fields:
+            self._sap_callout_open = False
         pending = task.get("sap_pending") or {}
         flags = (("draft", bool(task.get("is_draft"))),
                  ("staged", bool(task.get("dirty"))),

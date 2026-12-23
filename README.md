@@ -1,5 +1,9 @@
 # SAP Work Order Tool
 
+## 2026.12.23.2 — 2026-12-23
+
+- Planner now shows SAP changes in a compact collapsible callout on the card detail; expand it to see the changed field, current SAP value, your planned value and change time, with a quick restore action per field.
+
 ## 2026.12.23.1 — 2026-12-23
 
 - Planner reloads from SAP now update changed SAP values on the board automatically, while keeping planned values that were replaced as restorable changes in the card detail and sync result.

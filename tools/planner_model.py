@@ -36,7 +36,7 @@ from typing import Any
 
 from tools.planner_data import PLANNER_TEAMS, PLANNER_USTATUS
 
-SCHEMA_VERSION = 5
+SCHEMA_VERSION = 6
 
 # --- SAP date/time mapping ---------------------------------------------------
 # Planned start/stop are two date + time pairs on the IW32 header:
@@ -1190,17 +1190,16 @@ def _normalise_sap_sync(raw: object) -> dict[str, Any]:
             entry = raw_fields.get(attr)
             if not isinstance(entry, Mapping):
                 continue
-            if not all(key in entry for key in ("board", "known", "sap")):
+            if "board" not in entry:
                 continue
             fields[attr] = {
                 "board": _coerce_field_value(attr, entry.get("board")),
-                "known": _coerce_field_value(attr, entry.get("known")),
-                "sap": _coerce_field_value(attr, entry.get("sap")),
                 "had_local": bool(entry.get("had_local")),
+                "at": str(entry.get("at") or raw.get("id") or ""),
             }
     if not fields:
         return {}
-    out: dict[str, Any] = {"id": str(raw.get("id") or ""), "fields": fields}
+    out: dict[str, Any] = {"fields": fields}
     if isinstance(raw.get("day_ranks"), Mapping):
         out["day_ranks"] = {
             str(key): _int(value, 0)
@@ -1243,13 +1242,12 @@ def _serialise_sap_sync(raw: object) -> dict[str, Any]:
             continue
         fields[attr] = {
             "board": _serialise_sap_value(attr, entry.get("board")),
-            "known": _serialise_sap_value(attr, entry.get("known")),
-            "sap": _serialise_sap_value(attr, entry.get("sap")),
             "had_local": bool(entry.get("had_local")),
+            "at": str(entry.get("at") or ""),
         }
     if not fields:
         return {}
-    out: dict[str, Any] = {"id": str(raw.get("id") or ""), "fields": fields}
+    out: dict[str, Any] = {"fields": fields}
     if isinstance(raw.get("day_ranks"), Mapping):
         out["day_ranks"] = {
             str(key): _int(value, 0)
